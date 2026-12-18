@@ -37,6 +37,7 @@ export interface CompanySettings {
   whatsappNotificationsEnabled: boolean;
   currency: string;
   timezone: string;
+  language?: 'en' | 'hi';
 }
 
 export interface Company {
@@ -45,9 +46,12 @@ export interface Company {
   ownerUid: string;
   status: 'active' | 'pending' | 'suspended';
   planId: string;
-  city: string;
-  country: string;
+  contactPerson?: string;
+  contactNumber?: string;
   contactEmail: string;
+  country: string;
+  state?: string;
+  city: string;
   optimizationsUsed: number;
   createdAt: string;
   updatedAt: string;
@@ -55,15 +59,29 @@ export interface Company {
   isDemoData?: boolean;
 }
 
+export type LocationVerificationStatus = 'verified' | 'needs_review' | 'failed';
+export type PinCodeStatus = 'verified' | 'verification_required' | 'missing';
+
 export interface Office {
   id: string;
   companyId: string;
   name: string;
   address: string;
+  buildingName?: string;
+  unitFloorTower?: string;
+  sectorLocality?: string;
+  district?: string;
+  country?: string;
+  state?: string;
   city: string;
   pinCode?: string;
+  pinCodeStatus?: PinCodeStatus;
   lat: number;
   lng: number;
+  verificationStatus?: LocationVerificationStatus;
+  verificationProvider?: string;
+  verifiedDisplayName?: string;
+  verifiedAt?: string;
 }
 
 export interface Shift {
@@ -94,6 +112,10 @@ export interface Employee {
   lat?: number;
   lng?: number;
   geocodeStatus: GeocodeStatus;
+  pinCodeStatus?: PinCodeStatus;
+  verificationProvider?: string;
+  verifiedDisplayName?: string;
+  verifiedAt?: string;
   preferredPickupWindow?: string;
   isDemoData?: boolean;
 }
@@ -102,8 +124,13 @@ export interface EmployeeAddress {
   employeeId: string;
   companyId: string;
   mobile: string;
+  alternateMobile?: string;
   email: string;
   addressLine: string;
+  houseNumber?: string;
+  street?: string;
+  sector?: string;
+  district?: string;
   city: string;
   state: string;
   pinCode: string;
@@ -147,7 +174,7 @@ export interface Driver {
   status: 'active' | 'inactive';
 }
 
-export type StopPickupStatus = 'pending' | 'picked_up' | 'no_show' | 'dropped';
+export type StopPickupStatus = 'pending' | 'reached_pickup' | 'picked_up' | 'no_show' | 'dropped';
 
 export interface RouteStop {
   sequence: number;
@@ -325,19 +352,100 @@ export interface IntegrationStatus {
   paymentsConfigured: boolean;
   emailConfigured: boolean;
   whatsappConfigured: boolean;
+  ocrConfigured?: boolean;
+}
+
+export type UploadMode = 'image' | 'document' | 'spreadsheet';
+export type RetentionPolicy = '7d' | '30d' | '90d' | 'manual';
+export type ExtractionConfidence = 'high' | 'medium' | 'low';
+export type ExtractionValidationStatus = 'valid' | 'needs_review' | 'duplicate' | 'rejected';
+
+export interface DocumentUploadRecord {
+  id: string;
+  companyId: string;
+  fileName: string;
+  fileSizeBytes: number;
+  mimeType: string;
+  mode: UploadMode;
+  uploadedAt: string;
+  uploadedBy: string;
+  status: 'processing' | 'completed' | 'partial' | 'failed';
+  extractedCount: number;
+  verifiedCount: number;
+  rejectedCount: number;
+  retentionPolicy: RetentionPolicy;
+  linkedRosterId?: string;
+  errorMessage?: string;
+  pagesDetected?: number;
+}
+
+export interface ExtractedEmployeeDraft {
+  tempId: string;
+  sourceFileId: string;
+  sourceFileName: string;
+  pageNumber?: number;
+  employeeCode: string;
+  name: string;
+  phone: string;
+  email?: string;
+  addressLine: string;
+  city: string;
+  state: string;
+  pinCode: string;
+  shiftName: string;
+  pickupOrDrop: 'pickup' | 'drop' | 'both';
+  officeName: string;
+  confidence: ExtractionConfidence;
+  uncertainFields: string[];
+  issues: string[];
+  validationStatus: ExtractionValidationStatus;
+  isDuplicate: boolean;
+  selected: boolean;
+  lat?: number;
+  lng?: number;
+  geocodeStatus?: GeocodeStatus;
+  geocodeDisplayName?: string;
+  geocodeError?: string;
+  pinCodeStatus?: PinCodeStatus;
+  pinCodeMessage?: string;
+  verificationProvider?: string;
+  district?: string;
+  sector?: string;
+  houseNumber?: string;
+  street?: string;
+}
+
+export interface SpreadsheetColumnMapping {
+  employeeCode: string;
+  name: string;
+  phone: string;
+  email: string;
+  addressLine: string;
+  city: string;
+  state: string;
+  pinCode: string;
+  shiftName: string;
+  pickupOrDrop: string;
+  officeName: string;
+  lat: string;
+  lng: string;
 }
 
 export type AppView =
   | 'landing'
   | 'super_admin'
   | 'dashboard'
+  | 'create_roster'
   | 'employees'
   | 'import'
+  | 'smart_upload'
   | 'offices'
   | 'shifts'
+  | 'schedule'
   | 'vendors'
   | 'vehicles'
   | 'drivers'
+  | 'fleet'
   | 'optimizer'
   | 'roster'
   | 'map'

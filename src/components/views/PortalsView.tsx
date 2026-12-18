@@ -162,6 +162,7 @@ export const DriverPortalView: React.FC = () => {
     selectedDriverPortalId,
     setSelectedDriverPortalId,
     updateStopPickupStatus,
+    startTrip,
     completeTrip,
   } = useApp();
 
@@ -206,6 +207,14 @@ export const DriverPortalView: React.FC = () => {
                 <div className="text-slate-300 capitalize">{assignedRoute.tripStatus.replace('_', ' ')}</div>
               </div>
             </div>
+            {assignedRoute.tripStatus === 'scheduled' && (
+              <button
+                onClick={() => startTrip(activeRoster.id, assignedRoute.id)}
+                className="mt-4 w-full rounded-lg bg-[#1D4ED8] py-2.5 text-sm font-bold text-white hover:bg-[#1E40AF] cursor-pointer"
+              >
+                Start Trip
+              </button>
+            )}
           </section>
 
           <div className="space-y-3">
@@ -233,6 +242,16 @@ export const DriverPortalView: React.FC = () => {
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
+                    onClick={() => updateStopPickupStatus(activeRoster.id, assignedRoute.id, s.employeeId, 'reached_pickup')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      s.pickupStatus === 'reached_pickup'
+                        ? 'bg-[#1D4ED8] text-white'
+                        : 'border border-blue-300 text-[#1D4ED8] hover:bg-blue-50'
+                    }`}
+                  >
+                    Reached Pickup
+                  </button>
+                  <button
                     onClick={() => updateStopPickupStatus(activeRoster.id, assignedRoute.id, s.employeeId, 'picked_up')}
                     className={`rounded-md px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                       s.pickupStatus === 'picked_up'
@@ -240,7 +259,7 @@ export const DriverPortalView: React.FC = () => {
                         : 'border border-emerald-600 text-emerald-700 hover:bg-emerald-50'
                     }`}
                   >
-                    Mark Picked Up
+                    Employee Onboard
                   </button>
                   <button
                     onClick={() => updateStopPickupStatus(activeRoster.id, assignedRoute.id, s.employeeId, 'no_show')}
@@ -250,7 +269,7 @@ export const DriverPortalView: React.FC = () => {
                         : 'border border-red-300 text-red-700 hover:bg-red-50'
                     }`}
                   >
-                    No-Show
+                    Employee No-Show
                   </button>
                 </div>
               </div>
@@ -260,9 +279,9 @@ export const DriverPortalView: React.FC = () => {
           <button
             onClick={() => completeTrip(activeRoster.id, assignedRoute.id)}
             disabled={assignedRoute.tripStatus === 'completed'}
-            className="w-full rounded-md bg-[#F59E0B] py-3 text-sm font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white disabled:opacity-60 cursor-pointer"
+            className="w-full rounded-lg bg-[#F5C518] py-3 text-sm font-bold text-[#0B1F3A] hover:bg-[#EAB308] disabled:opacity-60 cursor-pointer"
           >
-            {assignedRoute.tripStatus === 'completed' ? 'Trip Completed' : 'Complete Assigned Trip'}
+            {assignedRoute.tripStatus === 'completed' ? 'Trip Completed' : 'Complete Trip'}
           </button>
         </div>
       )}

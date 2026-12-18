@@ -239,6 +239,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "companyId", "actorEmail", "action", "target", "createdAt"]
+    },
+    "DocumentUpload": {
+      "title": "DocumentUpload",
+      "description": "Metadata and extraction summary for uploaded employee roster source files (no raw binary/base64 stored).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "fileSizeBytes": { "type": "integer" },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["image", "document", "spreadsheet"] },
+        "uploadedAt": { "type": "string", "format": "date-time" },
+        "uploadedBy": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["processing", "completed", "partial", "failed"] },
+        "extractedCount": { "type": "integer" },
+        "verifiedCount": { "type": "integer" },
+        "rejectedCount": { "type": "integer" },
+        "retentionPolicy": { "type": "string", "enum": ["7d", "30d", "90d", "manual"] },
+        "linkedRosterId": { "type": "string", "maxLength": 128 },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "pagesDetected": { "type": "integer" }
+      },
+      "required": ["id", "companyId", "fileName", "fileSizeBytes", "mimeType", "mode", "uploadedAt", "uploadedBy", "status", "extractedCount", "verifiedCount", "rejectedCount", "retentionPolicy"]
     }
   },
   "firestore": {
@@ -256,6 +280,7 @@
     "/companies/{companyId}/rosters/{rosterId}": { "schema": "Roster", "description": "Generated cab rosters." },
     "/companies/{companyId}/complaints/{complaintId}": { "schema": "Complaint", "description": "Transport complaints and correction requests." },
     "/companies/{companyId}/notifications/{notificationId}": { "schema": "Notification", "description": "In-app operational notifications." },
-    "/companies/{companyId}/auditLogs/{logId}": { "schema": "AuditLog", "description": "Immutable audit trail." }
+    "/companies/{companyId}/auditLogs/{logId}": { "schema": "AuditLog", "description": "Immutable audit trail." },
+    "/companies/{companyId}/documentUploads/{uploadId}": { "schema": "DocumentUpload", "description": "Smart Upload extraction history metadata." }
   }
 }

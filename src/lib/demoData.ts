@@ -125,7 +125,7 @@ const LAST_NAMES = [
   'Bansal', 'Rana', 'Tandon', 'Khanna', 'Joshi', 'Ahuja', 'Gupta', 'Thakur',
 ];
 
-export const DEMO_COMPANY_ID = 'demo-northstar-tricity';
+export const DEMO_COMPANY_ID = 'canary-yellow-logistics';
 
 export function buildDemoSeedState() {
   const now = new Date().toISOString();
@@ -134,26 +134,27 @@ export function buildDemoSeedState() {
   const companies: Company[] = [
     {
       id: DEMO_COMPANY_ID,
-      name: 'Northstar Tech Systems (Demo)',
+      name: 'Canary Yellow Logistics',
       ownerUid: 'demo-owner',
       status: 'active',
       planId: 'growth',
       city: 'Mohali',
       country: 'India',
-      contactEmail: 'transport@northstar-demo.example',
-      optimizationsUsed: 18,
+      contactEmail: 'transport@canaryyellow.example',
+      optimizationsUsed: 12,
       createdAt: '2026-09-12T08:00:00.000Z',
       updatedAt: now,
       isDemoData: true,
       settings: {
         maxRideDurationMin: 60,
         maxDetourRatio: 1.8,
-        defaultPickupWindowMin: 45,
+        defaultPickupWindowMin: 60,
         routingProvider: 'osrm',
         emailNotificationsEnabled: false,
         whatsappNotificationsEnabled: false,
         currency: 'INR',
         timezone: 'Asia/Kolkata',
+        language: 'en',
       },
     },
     {
@@ -188,19 +189,19 @@ export function buildDemoSeedState() {
 
   const offices: Office[] = [
     {
-      id: 'off-mohali-itpark',
+      id: 'off-mohali-hq',
       companyId: DEMO_COMPANY_ID,
-      name: 'Mohali Quark City Campus',
-      address: 'Plot A-40A, Industrial Area Phase 8B, Mohali',
+      name: 'Canary Yellow Logistics — Mohali HQ',
+      address: 'Unit 203, 2nd Floor, Bestech Business Tower-A, Sector 66, Mohali, Punjab 160062, India',
       city: 'Mohali',
-      pinCode: '160071',
-      lat: 30.7082,
-      lng: 76.6889,
+      pinCode: '160062',
+      lat: 30.675883,
+      lng: 76.740344,
     },
     {
       id: 'off-chd-itpark',
       companyId: DEMO_COMPANY_ID,
-      name: 'Rajiv Gandhi IT Park Tower B',
+      name: 'Chandigarh IT Park Office',
       address: 'Kishangarh Road, Chandigarh Technology Park',
       city: 'Chandigarh',
       pinCode: '160101',
@@ -209,50 +210,29 @@ export function buildDemoSeedState() {
     },
   ];
 
+  // Canary Yellow Logistics default overnight shifts (editable in Shift Management)
   const shifts: Shift[] = [
     {
-      id: 'shift-morning',
+      id: 'shift-cyl-1',
       companyId: DEMO_COMPANY_ID,
-      name: 'Morning Shift',
-      type: 'morning',
-      startTime: '08:30',
-      endTime: '17:30',
-      reportingTime: '08:15',
-      crossesMidnight: false,
-      pickupWindowMinutes: 60,
-    },
-    {
-      id: 'shift-general',
-      companyId: DEMO_COMPANY_ID,
-      name: 'General Shift',
-      type: 'general',
-      startTime: '09:30',
-      endTime: '18:30',
-      reportingTime: '09:15',
-      crossesMidnight: false,
-      pickupWindowMinutes: 60,
-    },
-    {
-      id: 'shift-evening',
-      companyId: DEMO_COMPANY_ID,
-      name: 'Evening Shift',
-      type: 'evening',
-      startTime: '15:00',
-      endTime: '00:00',
-      reportingTime: '14:45',
-      crossesMidnight: true,
-      pickupWindowMinutes: 60,
-    },
-    {
-      id: 'shift-night',
-      companyId: DEMO_COMPANY_ID,
-      name: 'Night Shift (Overnight)',
+      name: 'Shift 1 (Evening–Night)',
       type: 'night',
-      startTime: '22:00',
-      endTime: '07:00',
-      reportingTime: '21:45',
+      startTime: '17:30',
+      endTime: '02:30',
+      reportingTime: '17:15',
       crossesMidnight: true,
-      pickupWindowMinutes: 75,
+      pickupWindowMinutes: 60,
+    },
+    {
+      id: 'shift-cyl-2',
+      companyId: DEMO_COMPANY_ID,
+      name: 'Shift 2 (Evening–Late Night)',
+      type: 'night',
+      startTime: '18:30',
+      endTime: '03:30',
+      reportingTime: '18:15',
+      crossesMidnight: true,
+      pickupWindowMinutes: 60,
     },
   ];
 
@@ -303,20 +283,20 @@ export function buildDemoSeedState() {
     { id: 'veh-10', companyId: DEMO_COMPANY_ID, vehicleNumber: 'PB-65-CF-6020', vehicleType: 'MUV (7-Seater)', capacity: 7, vendorId: 'vnd-tricity-cabs', assignedDriverId: 'drv-10', available: true, status: 'active' },
   ];
 
-  // Initial 28 diverse Tricity employees across all 6 localities
+  // Initial 28 sample employees across Mohali, Chandigarh, Zirakpur, Panchkula, Kharar, Sunny Enclave
   const employees: EmployeeFull[] = TRICITY_LOCALITIES.map((loc, idx) => {
     const fn = FIRST_NAMES[idx % FIRST_NAMES.length];
     const ln = LAST_NAMES[(idx * 3) % LAST_NAMES.length];
     const empId = `emp-${idx + 1}`;
-    const empCode = `NS-${String(1001 + idx)}`;
-    const shiftId = idx % 5 === 0 ? 'shift-night' : idx % 3 === 0 ? 'shift-evening' : 'shift-morning';
-    const isInvalid = idx === 27; // 1 flagged address to demonstrate validation workflow
+    const empCode = `CYL-${String(101 + idx)}`;
+    const shiftId = idx % 2 === 0 ? 'shift-cyl-1' : 'shift-cyl-2';
+    const isInvalid = idx === 27; // 1 flagged address to demonstrate verification workflow
     return {
       id: empId,
       companyId: DEMO_COMPANY_ID,
       employeeCode: empCode,
       name: `${fn} ${ln}`,
-      officeId: 'off-mohali-itpark',
+      officeId: 'off-mohali-hq',
       shiftId,
       serviceType: 'both',
       status: 'active',
@@ -330,7 +310,7 @@ export function buildDemoSeedState() {
         employeeId: empId,
         companyId: DEMO_COMPANY_ID,
         mobile: `+91 98765 ${String(10000 + idx * 137).slice(0, 5)}`,
-        email: `${fn.toLowerCase()}.${ln.toLowerCase()}${idx + 1}@northstar-demo.example`,
+        email: `${fn.toLowerCase()}.${ln.toLowerCase()}${idx + 1}@canaryyellow.example`,
         addressLine: `House ${12 + idx * 7}, ${loc.locality}, ${loc.city}`,
         city: loc.city,
         state: loc.state,
@@ -369,8 +349,8 @@ export function buildDemoSeedState() {
     {
       id: 'ntf-1',
       companyId: DEMO_COMPANY_ID,
-      title: 'Demo dataset loaded',
-      message: '28 sample Tricity employees (Mohali, Chandigarh, Zirakpur, Panchkula, Kharar, Sunny Enclave) are ready for routing tests.',
+      title: 'Canary Yellow Logistics ready',
+      message: 'Sample dataset loaded with 28 employees across Mohali, Chandigarh, Zirakpur, Panchkula, Kharar, and Sunny Enclave for both overnight shifts.',
       category: 'system',
       read: false,
       createdAt: now,
@@ -378,8 +358,8 @@ export function buildDemoSeedState() {
     {
       id: 'ntf-2',
       companyId: DEMO_COMPANY_ID,
-      title: '1 employee address needs review',
-      message: `${employees[27].employeeCode} (${employees[27].name}) is missing GPS coordinates and will be flagged as unassigned until geocoded.`,
+      title: '1 address needs verification',
+      message: `${employees[27].employeeCode} (${employees[27].name}) is missing a map pin. Verify location before finalizing routes.`,
       category: 'roster',
       read: false,
       createdAt: now,
@@ -392,8 +372,8 @@ export function buildDemoSeedState() {
       companyId: DEMO_COMPANY_ID,
       actorEmail: 'sajan@purplehires.com',
       action: 'workspace.initialized',
-      target: 'Northstar Tech Systems (Demo)',
-      details: `Initialized Tricity pilot sample workspace on ${today}.`,
+      target: 'Canary Yellow Logistics',
+      details: `Initialized Mohali Operations Hub with overnight shifts (5:30 PM – 2:30 AM & 6:30 PM – 3:30 AM) on ${today}.`,
       createdAt: now,
     },
   ];

@@ -255,6 +255,24 @@ service cloud.firestore {
         && isValidString(data.createdAt, 10, 40);
     }
 
+    function isValidDocumentUpload(data, companyId, uploadId) {
+      return data.keys().hasAll(['id', 'companyId', 'fileName', 'fileSizeBytes', 'mimeType', 'mode', 'uploadedAt', 'uploadedBy', 'status', 'extractedCount', 'verifiedCount', 'rejectedCount', 'retentionPolicy'])
+        && data.keys().hasOnly(['id', 'companyId', 'fileName', 'fileSizeBytes', 'mimeType', 'mode', 'uploadedAt', 'uploadedBy', 'status', 'extractedCount', 'verifiedCount', 'rejectedCount', 'retentionPolicy', 'linkedRosterId', 'errorMessage', 'pagesDetected'])
+        && data.id == uploadId
+        && data.companyId == companyId
+        && isValidString(data.fileName, 1, 260)
+        && data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 10485760
+        && isValidString(data.mimeType, 3, 120)
+        && data.mode in ['image', 'document', 'spreadsheet']
+        && isValidString(data.uploadedAt, 10, 40)
+        && isValidString(data.uploadedBy, 3, 200)
+        && data.status in ['processing', 'completed', 'partial', 'failed']
+        && data.extractedCount is int && data.extractedCount >= 0
+        && data.verifiedCount is int && data.verifiedCount >= 0
+        && data.rejectedCount is int && data.rejectedCount >= 0
+        && data.retentionPolicy in ['7d', '30d', '90d', 'manual'];
+    }
+
     // Users (PII-private)
     match /users/{uid} {
       allow get: if isValidId(uid) && (isSuperAdmin() || (isSignedIn() && request.auth.uid == uid));
@@ -431,6 +449,15 @@ service cloud.firestore {
         allow create: if isValidId(companyId) && isValidId(logId) && isCompanyMember(companyId)
           && isValidAuditLog(incoming(), companyId, logId);
         allow update, delete: if false;
+      }
+
+      // Smart Document Upload History (company-admin isolated, metadata only)
+      match /documentUploads/{uploadId} {
+        allow get: if isValidId(companyId) && isValidId(uploadId) && isCompanyAdmin(companyId);
+        allow list: if isCompanyAdmin(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(uploadId) && isCompanyAdmin(companyId)
+          && isValidDocumentUpload(incoming(), companyId, uploadId);
+        allow delete: if isValidId(companyId) && isValidId(uploadId) && isCompanyAdmin(companyId);
       }
     }
   }

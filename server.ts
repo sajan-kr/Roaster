@@ -1,15 +1,67 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import multer from 'multer';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
+import { GoogleGenAI } from '@google/genai';
 import {
   buildHaversineFallbackMatrix,
+  detectCrossesMidnight,
   solveCVRPTWAlternatives,
   type MatrixResult,
 } from './src/lib/optimizer.ts';
+import {
+  MAX_UPLOAD_BYTES,
+  parseConsentFlag,
+  sanitizeFilename,
+  sanitizeTenantId,
+  validateUploadedBinary,
+} from './src/lib/uploadValidation.ts';
+import {
+  getActiveGeocodingProviderLabel,
+  reverseGeocode,
+  suggestAddresses,
+  verifyAddress,
+} from './server/geocoding.ts';
+import {
+  addComplaintDb,
+  addNotificationDb,
+  bulkUpdateEmployeeShiftDb,
+  clearRosterDraftDb,
+  completeRouteJobDb,
+  createCompany,
+  createRouteJobDb,
+  deleteDriverDb,
+  deleteEmployeeDb,
+  deleteOfficeDb,
+  deleteShiftDb,
+  deleteVehicleDb,
+  deleteVendorDb,
+  getCompany,
+  getCompanyWorkspace,
+  getRosterDraftDb,
+  listCompanies,
+  markAllNotificationsReadDb,
+  markNotificationReadDb,
+  recordUploadedFileDb,
+  saveOcrExtractionRecordsDb,
+  saveRosterDb,
+  saveRosterDraftDb,
+  saveVerifiedEmployeesTransaction,
+  updateCompany,
+  updateComplaintStatusDb,
+  updateRosterStatusDb,
+  upsertDriverDb,
+  upsertEmployeeDb,
+  upsertOfficeDb,
+  upsertShiftDb,
+  upsertVehicleDb,
+  upsertVendorDb,
+} from './server/db.ts';
 
 dotenv.config();
 
@@ -20,7 +72,150 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 
 app.set('trust proxy', 1);
+// Mount JSON parser with 16mb only for legacy base64 callers; primary uploads use multipart/form-data binary streaming
+app.use('/api/smart-upload/extract', (req, res, next) => {
+  const ct = (req.headers['content-type'] || '').toLowerCase();
+  if (ct.includes('multipart/form-data')) {
+    next();
+    return;
+  }
+  express.json({ limit: '16mb' })(req, res, next);
+});
 app.use(express.json({ limit: '4mb' }));
+
+// Private server-side tenant-isolated upload storage (never exposed via express.static)
+const PRIVATE_UPLOAD_ROOT = path.resolve(__dirname, '.private_uploads');
+fs.mkdirSync(PRIVATE_UPLOAD_ROOT, { recursive: true });
+
+interface StoredUploadMeta {
+  uploadId: string;
+  companyId: string;
+  uploadSessionId: string;
+  originalName: string;
+  safeFileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  retentionDays: number;
+  createdAt: string;
+  expiresAt: string;
+  relativePath: string;
+}
+
+function getTenantDir(companyId: string): string {
+  const safeTenant = sanitizeTenantId(companyId);
+  const dir = path.resolve(PRIVATE_UPLOAD_ROOT, safeTenant);
+  if (!dir.startsWith(PRIVATE_UPLOAD_ROOT + path.sep)) {
+    throw new Error('Invalid tenant storage path.');
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function readTenantMeta(companyId: string): StoredUploadMeta[] {
+  const metaPath = path.join(getTenantDir(companyId), '.meta.json');
+  if (!fs.existsSync(metaPath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTenantMeta(companyId: string, items: StoredUploadMeta[]) {
+  const metaPath = path.join(getTenantDir(companyId), '.meta.json');
+  fs.writeFileSync(metaPath, JSON.stringify(items, null, 2), 'utf8');
+}
+
+function cleanupExpiredTenantFiles(companyId: string) {
+  try {
+    const now = Date.now();
+    const tenantDir = getTenantDir(companyId);
+    const items = readTenantMeta(companyId);
+    const kept: StoredUploadMeta[] = [];
+    for (const item of items) {
+      if (new Date(item.expiresAt).getTime() <= now) {
+        const target = path.resolve(tenantDir, path.basename(item.relativePath));
+        if (target.startsWith(tenantDir + path.sep) && fs.existsSync(target)) {
+          fs.unlinkSync(target);
+        }
+      } else {
+        kept.push(item);
+      }
+    }
+    if (kept.length !== items.length) {
+      writeTenantMeta(companyId, kept);
+    }
+  } catch (err) {
+    console.warn('Retention cleanup note:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+function savePrivateUpload(params: {
+  companyId: string;
+  uploadSessionId: string;
+  buffer: Buffer;
+  originalName: string;
+  safeFileName: string;
+  mimeType: string;
+  retentionDays?: number;
+}): StoredUploadMeta {
+  const safeCompanyId = sanitizeTenantId(params.companyId);
+  cleanupExpiredTenantFiles(safeCompanyId);
+  const tenantDir = getTenantDir(safeCompanyId);
+  const uploadId = `upl_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+  const storedName = `${uploadId}_${sanitizeFilename(params.safeFileName)}`;
+  const fullPath = path.resolve(tenantDir, storedName);
+  if (!fullPath.startsWith(tenantDir + path.sep)) {
+    throw new Error('Blocked unsafe upload path.');
+  }
+  fs.writeFileSync(fullPath, params.buffer, { mode: 0o600 });
+
+  const retentionDays = params.retentionDays ?? 30;
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + retentionDays * 86400 * 1000);
+  const sha256 = crypto.createHash('sha256').update(params.buffer).digest('hex');
+
+  const meta: StoredUploadMeta = {
+    uploadId,
+    companyId: safeCompanyId,
+    uploadSessionId: sanitizeTenantId(params.uploadSessionId || 'default-session'),
+    originalName: params.originalName,
+    safeFileName: params.safeFileName,
+    mimeType: params.mimeType,
+    sizeBytes: params.buffer.length,
+    sha256,
+    retentionDays,
+    createdAt: createdAt.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+    relativePath: storedName,
+  };
+
+  const existing = readTenantMeta(safeCompanyId);
+  writeTenantMeta(safeCompanyId, [meta, ...existing].slice(0, 500));
+  return meta;
+}
+
+// Configure multer in-memory storage (exact 10 MB binary limit per file)
+const uploadSingle = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_UPLOAD_BYTES,
+    files: 1,
+    fields: 20,
+    fieldSize: 2 * 1024 * 1024,
+  },
+}).single('file');
+
+const uploadBatch = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_UPLOAD_BYTES,
+    files: 10,
+    fields: 20,
+  },
+}).array('files', 10);
 
 // Rate limiter for external-backed API routes
 const apiLimiter = rateLimit({
@@ -163,6 +358,7 @@ async function fetchOsrmRouteGeometry(
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
+    database: 'sqlite_persistent',
     routingProvider: process.env.GOOGLE_MAPS_API_KEY
       ? 'Google Routes API + OSRM'
       : 'OSRM (OpenStreetMap Real Road Network)',
@@ -172,11 +368,972 @@ app.get('/api/health', (_req, res) => {
     paymentsConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
     emailConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER),
     whatsappConfigured: Boolean(process.env.WHATSAPP_API_TOKEN),
+    ocrConfigured: Boolean(process.env.GEMINI_API_KEY),
   });
 });
 
+// --- Multi-Tenant Relational REST APIs (SQLite) ---
+function assertTenant(req: express.Request, res: express.Response, companyId: string): boolean {
+  const headerCompany = req.headers['x-company-id'];
+  if (headerCompany && sanitizeTenantId(String(headerCompany)) !== sanitizeTenantId(companyId)) {
+    res.status(403).json({ error: 'Tenant access denied for this company workspace.' });
+    return false;
+  }
+  return true;
+}
+
+app.get('/api/companies', (_req, res) => {
+  res.json({ companies: listCompanies() });
+});
+
+const createCompanySchema = z.object({
+  name: z.string().trim().min(2, 'Company name must be at least 2 characters.').max(160),
+  contactPerson: z.string().trim().max(120).optional().default(''),
+  contactNumber: z.string().trim().max(40).optional().default(''),
+  contactEmail: z.string().trim().max(200).optional().default(''),
+  country: z.string().trim().min(1).max(100).optional().default('India'),
+  state: z.string().trim().max(100).optional().default(''),
+  city: z.string().trim().max(100).optional().default(''),
+  planId: z.string().trim().max(64).optional().default('growth'),
+  status: z.enum(['active', 'pending', 'suspended']).optional().default('active'),
+});
+
+app.post('/api/companies', (req, res) => {
+  const parsed = createCompanySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid company details.' });
+    return;
+  }
+  const company = createCompany(parsed.data);
+  res.status(201).json({ company });
+});
+
+app.patch('/api/companies/:companyId', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const updated = updateCompany(companyId, req.body || {});
+  if (!updated) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  res.json({ company: updated });
+});
+
+app.get('/api/companies/:companyId/workspace', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const ws = getCompanyWorkspace(companyId);
+  if (!ws) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  res.json(ws);
+});
+
+// Offices
+app.post('/api/companies/:companyId/offices', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  if (!getCompany(companyId)) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  const body = req.body || {};
+  if (!String(body.name || '').trim() || !String(body.address || '').trim() || !String(body.city || '').trim()) {
+    res.status(400).json({ error: 'Office name, complete address, and city are required.' });
+    return;
+  }
+  const lat = Number(body.lat);
+  const lng = Number(body.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    res.status(400).json({ error: 'Valid GPS coordinates (latitude/longitude) are required.' });
+    return;
+  }
+  const office = upsertOfficeDb(companyId, {
+    id: body.id || '',
+    companyId,
+    name: String(body.name),
+    address: String(body.address),
+    buildingName: String(body.buildingName || ''),
+    unitFloorTower: String(body.unitFloorTower || ''),
+    sectorLocality: String(body.sectorLocality || ''),
+    district: String(body.district || ''),
+    country: String(body.country || 'India'),
+    state: String(body.state || ''),
+    city: String(body.city),
+    pinCode: String(body.pinCode || ''),
+    pinCodeStatus: body.pinCodeStatus,
+    lat,
+    lng,
+    verificationStatus: body.verificationStatus,
+    verificationProvider: String(body.verificationProvider || ''),
+    verifiedDisplayName: String(body.verifiedDisplayName || ''),
+    verifiedAt: body.verifiedAt ? String(body.verifiedAt) : undefined,
+  });
+  res.status(201).json({ office });
+});
+
+app.delete('/api/companies/:companyId/offices/:officeId', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const deleted = deleteOfficeDb(req.params.companyId, req.params.officeId);
+  res.json({ deleted });
+});
+
+// Shifts
+app.post('/api/companies/:companyId/shifts', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  if (!getCompany(companyId)) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  const body = req.body || {};
+  if (!String(body.name || '').trim() || !String(body.startTime || '').trim() || !String(body.endTime || '').trim()) {
+    res.status(400).json({ error: 'Shift name, start time, and end time are required.' });
+    return;
+  }
+  const startTime = String(body.startTime);
+  const endTime = String(body.endTime);
+  const shift = upsertShiftDb(companyId, {
+    id: body.id || '',
+    companyId,
+    name: String(body.name),
+    type: body.type || 'custom',
+    startTime,
+    endTime,
+    reportingTime: String(body.reportingTime || startTime),
+    crossesMidnight:
+      typeof body.crossesMidnight === 'boolean'
+        ? body.crossesMidnight || detectCrossesMidnight(startTime, endTime)
+        : detectCrossesMidnight(startTime, endTime),
+    pickupWindowMinutes: Number(body.pickupWindowMinutes || 60),
+  });
+  res.status(201).json({ shift });
+});
+
+app.delete('/api/companies/:companyId/shifts/:shiftId', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  res.json({ deleted: deleteShiftDb(req.params.companyId, req.params.shiftId) });
+});
+
+// Vendors, Vehicles, Drivers
+app.post('/api/companies/:companyId/vendors', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  if (!String(req.body?.name || '').trim()) {
+    res.status(400).json({ error: 'Vendor name is required.' });
+    return;
+  }
+  const vendor = upsertVendorDb(companyId, { ...req.body, companyId });
+  res.status(201).json({ vendor });
+});
+
+app.delete('/api/companies/:companyId/vendors/:id', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  res.json({ deleted: deleteVendorDb(req.params.companyId, req.params.id) });
+});
+
+app.post('/api/companies/:companyId/vehicles', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const capacity = Number(req.body?.capacity);
+  if (!String(req.body?.vehicleNumber || '').trim() || !Number.isFinite(capacity) || capacity < 1 || capacity > 60) {
+    res.status(400).json({ error: 'Vehicle number and valid seating capacity (1–60) are required.' });
+    return;
+  }
+  const vehicle = upsertVehicleDb(companyId, { ...req.body, capacity, companyId });
+  res.status(201).json({ vehicle });
+});
+
+app.delete('/api/companies/:companyId/vehicles/:id', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  res.json({ deleted: deleteVehicleDb(req.params.companyId, req.params.id) });
+});
+
+app.post('/api/companies/:companyId/drivers', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  if (!String(req.body?.name || '').trim()) {
+    res.status(400).json({ error: 'Driver name is required.' });
+    return;
+  }
+  const driver = upsertDriverDb(companyId, { ...req.body, companyId });
+  res.status(201).json({ driver });
+});
+
+app.delete('/api/companies/:companyId/drivers/:id', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  res.json({ deleted: deleteDriverDb(req.params.companyId, req.params.id) });
+});
+
+// Employees (single & transactional Save Verified Employees)
+app.post('/api/companies/:companyId/employees', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const result = upsertEmployeeDb(companyId, { ...req.body, companyId });
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.status(201).json({ employee: result.employee });
+});
+
+app.post('/api/companies/:companyId/employees/verify-save', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const body = req.body || {};
+  const records = Array.isArray(body.records) ? body.records : [];
+  if (records.length === 0) {
+    res.status(400).json({ error: 'Provide at least one employee record to save.' });
+    return;
+  }
+  try {
+    const result = saveVerifiedEmployeesTransaction(
+      companyId,
+      String(body.officeId || ''),
+      String(body.shiftId || ''),
+      records,
+      String(body.verifiedBy || 'admin'),
+      Boolean(body.allowUpdateExisting)
+    );
+    const statusCode = result.saved.length > 0 ? 200 : result.duplicates.length > 0 && result.failed.length === 0 ? 200 : 400;
+    res.status(statusCode).json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Database transaction failed while saving employees.' });
+  }
+});
+
+app.post('/api/companies/:companyId/employees/bulk-shift', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+  const shiftId = String(req.body?.shiftId || '');
+  if (!ids.length || !shiftId) {
+    res.status(400).json({ error: 'Employee IDs and shiftId are required.' });
+    return;
+  }
+  const updated = bulkUpdateEmployeeShiftDb(companyId, ids, shiftId);
+  res.json({ updated });
+});
+
+app.delete('/api/companies/:companyId/employees/:employeeId', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const deleted = deleteEmployeeDb(req.params.companyId, req.params.employeeId);
+  if (!deleted) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  res.json({ deleted: true });
+});
+
+// Roster Drafts (persisted across refresh)
+app.get('/api/companies/:companyId/roster-draft', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  res.json({ draft: getRosterDraftDb(req.params.companyId) });
+});
+
+app.put('/api/companies/:companyId/roster-draft', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  if (!getCompany(companyId)) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  const b = req.body || {};
+  const draft = saveRosterDraftDb({
+    companyId,
+    officeId: String(b.officeId || ''),
+    shiftId: String(b.shiftId || ''),
+    rosterDate: String(b.rosterDate || ''),
+    tripType: b.tripType === 'drop' ? 'drop' : 'pickup',
+    maxRideMin: Number(b.maxRideMin || 60),
+    currentStep: Math.min(5, Math.max(1, Number(b.currentStep || 1))) as 1 | 2 | 3 | 4 | 5,
+    drafts: Array.isArray(b.drafts) ? b.drafts : [],
+  });
+  res.json({ draft });
+});
+
+app.delete('/api/companies/:companyId/roster-draft', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  clearRosterDraftDb(req.params.companyId);
+  res.json({ cleared: true });
+});
+
+// Rosters
+app.post('/api/companies/:companyId/rosters', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  try {
+    const saved = saveRosterDb({ ...req.body, companyId });
+    res.status(201).json({ roster: saved });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save roster.' });
+  }
+});
+
+app.put('/api/companies/:companyId/rosters/:rosterId', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  try {
+    const saved = saveRosterDb({ ...req.body, id: req.params.rosterId, companyId });
+    res.json({ roster: saved });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to update roster.' });
+  }
+});
+
+app.patch('/api/companies/:companyId/rosters/:rosterId/status', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const status = req.body?.status;
+  if (!['draft', 'approved', 'locked'].includes(status)) {
+    res.status(400).json({ error: 'Invalid roster status.' });
+    return;
+  }
+  const updated = updateRosterStatusDb(companyId, req.params.rosterId, status, req.body?.actorEmail || 'admin');
+  if (!updated) {
+    res.status(404).json({ error: 'Roster not found.' });
+    return;
+  }
+  res.json({ roster: updated });
+});
+
+// Complaints & Notifications
+app.post('/api/companies/:companyId/complaints', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const complaint = addComplaintDb(req.params.companyId, req.body);
+  res.status(201).json({ complaint });
+});
+
+app.patch('/api/companies/:companyId/complaints/:id', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  updateComplaintStatusDb(req.params.companyId, req.params.id, req.body?.status || 'open', req.body?.resolutionNote);
+  res.json({ ok: true });
+});
+
+app.post('/api/companies/:companyId/notifications', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const notification = addNotificationDb(req.params.companyId, String(req.body?.title || ''), String(req.body?.message || ''), req.body?.category || 'system');
+  res.status(201).json({ notification });
+});
+
+app.patch('/api/companies/:companyId/notifications/:id/read', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  markNotificationReadDb(req.params.companyId, req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/companies/:companyId/notifications/read-all', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  markAllNotificationsReadDb(req.params.companyId);
+  res.json({ ok: true });
+});
+
+// --- Server-Side Binary Upload, Private Storage & AI OCR Extraction ---
+interface RawExtractedRecord {
+  pageNumber?: number;
+  employeeCode?: string;
+  name?: string;
+  phone?: string;
+  email?: string;
+  addressLine?: string;
+  city?: string;
+  state?: string;
+  pinCode?: string;
+  shiftName?: string;
+  pickupOrDrop?: string;
+  officeName?: string;
+  confidence?: string;
+  uncertainFields?: string[];
+  notes?: string;
+}
+
+function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/[^\d]/g, '');
+}
+
+function parseJsonStringArray(val: unknown): string[] {
+  if (Array.isArray(val)) return val.map(String).slice(0, 30);
+  if (typeof val === 'string' && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) return parsed.map(String).slice(0, 30);
+    } catch {
+      return val.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 30);
+    }
+  }
+  return [];
+}
+
+function runMulterSingle(req: express.Request, res: express.Response): Promise<void> {
+  return new Promise((resolve, reject) => {
+    uploadSingle(req, res, (err: unknown) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}
+
+function runMulterBatch(req: express.Request, res: express.Response): Promise<void> {
+  return new Promise((resolve, reject) => {
+    uploadBatch(req, res, (err: unknown) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}
+
+// Multi-file binary upload into private tenant storage (validates every file independently)
+app.post('/api/uploads/batch', async (req, res) => {
+  try {
+    await runMulterBatch(req, res);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ error: 'One or more files exceed the 10 MB per-file limit.' });
+      return;
+    }
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to parse multipart upload.' });
+    return;
+  }
+
+  const consentConfirmed = parseConsentFlag(req.body?.consentConfirmed ?? req.body?.privacyConsent);
+  const companyId = sanitizeTenantId(String(req.body?.companyId || req.headers['x-company-id'] || 'canary-yellow-logistics'));
+  const uploadSessionId = sanitizeTenantId(String(req.body?.uploadSessionId || `sess_${Date.now()}`));
+  const files = (req.files as Express.Multer.File[]) || [];
+
+  if (!consentConfirmed) {
+    res.status(400).json({
+      error: 'Privacy authorization is required before uploading employee files.',
+    });
+    return;
+  }
+  if (!files.length) {
+    res.status(400).json({ error: 'Select at least one PDF, JPG, JPEG, PNG, or WEBP file to upload.' });
+    return;
+  }
+
+  const results = files.map((file) => {
+    const check = validateUploadedBinary({
+      buffer: file.buffer,
+      originalName: file.originalname,
+      declaredMimeType: file.mimetype,
+      consentConfirmed,
+    });
+    if (!check.valid || !check.detected) {
+      return {
+        fileName: check.safeFileName,
+        ok: false,
+        status: check.status,
+        error: check.error,
+      };
+    }
+    const stored = savePrivateUpload({
+      companyId,
+      uploadSessionId,
+      buffer: file.buffer,
+      originalName: file.originalname,
+      safeFileName: check.safeFileName,
+      mimeType: check.detected.mimeType,
+    });
+    return {
+      ok: true,
+      uploadId: stored.uploadId,
+      companyId: stored.companyId,
+      uploadSessionId: stored.uploadSessionId,
+      fileName: stored.safeFileName,
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+      sha256: stored.sha256,
+      privateFileUrl: `/api/uploads/${stored.companyId}/${stored.uploadId}/file?companyId=${encodeURIComponent(stored.companyId)}`,
+    };
+  });
+
+  res.status(200).json({ companyId, uploadSessionId, files: results });
+});
+
+// List tenant-scoped private upload metadata
+app.get('/api/uploads/:companyId', (req, res) => {
+  const companyId = sanitizeTenantId(req.params.companyId);
+  const callerCompany = sanitizeTenantId(String(req.headers['x-company-id'] || req.query.companyId || companyId));
+  if (callerCompany !== companyId) {
+    res.status(403).json({ error: 'Access denied for this company workspace.' });
+    return;
+  }
+  cleanupExpiredTenantFiles(companyId);
+  const items = readTenantMeta(companyId).map(({ relativePath: _rel, ...pub }) => pub);
+  res.json({ companyId, uploads: items });
+});
+
+// Secure private file access (tenant-isolated, path-confined, never public static)
+app.get('/api/uploads/:companyId/:uploadId/file', (req, res) => {
+  const companyId = sanitizeTenantId(req.params.companyId);
+  const callerCompanyRaw = req.headers['x-company-id'] || req.query.companyId;
+  if (!callerCompanyRaw || sanitizeTenantId(String(callerCompanyRaw)) !== companyId) {
+    res.status(403).json({ error: 'Tenant authorization required to access private employee documents.' });
+    return;
+  }
+
+  const uploadId = String(req.params.uploadId || '').trim();
+  const items = readTenantMeta(companyId);
+  const hit = items.find((item) => item.uploadId === uploadId);
+  if (!hit) {
+    res.status(404).json({ error: 'Uploaded document not found or expired.' });
+    return;
+  }
+
+  const tenantDir = getTenantDir(companyId);
+  const fullPath = path.resolve(tenantDir, path.basename(hit.relativePath));
+  if (!fullPath.startsWith(tenantDir + path.sep) || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: 'Stored file missing on server.' });
+    return;
+  }
+
+  res.setHeader('Content-Type', hit.mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Content-Disposition', `inline; filename="${hit.safeFileName}"`);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Secure delete from private tenant storage
+app.delete('/api/uploads/:companyId/:uploadId', (req, res) => {
+  const companyId = sanitizeTenantId(req.params.companyId);
+  const callerCompanyRaw = req.headers['x-company-id'] || req.query.companyId;
+  if (!callerCompanyRaw || sanitizeTenantId(String(callerCompanyRaw)) !== companyId) {
+    res.status(403).json({ error: 'Tenant authorization required to delete employee documents.' });
+    return;
+  }
+
+  const uploadId = String(req.params.uploadId || '').trim();
+  const items = readTenantMeta(companyId);
+  const hit = items.find((item) => item.uploadId === uploadId);
+  if (!hit) {
+    res.status(404).json({ error: 'Upload record not found.' });
+    return;
+  }
+
+  const tenantDir = getTenantDir(companyId);
+  const fullPath = path.resolve(tenantDir, path.basename(hit.relativePath));
+  if (fullPath.startsWith(tenantDir + path.sep) && fs.existsSync(fullPath)) {
+    fs.unlinkSync(fullPath);
+  }
+  writeTenantMeta(
+    companyId,
+    items.filter((i) => i.uploadId !== uploadId)
+  );
+  res.json({ deleted: true, uploadId });
+});
+
+app.post('/api/smart-upload/extract', async (req, res) => {
+  const contentType = (req.headers['content-type'] || '').toLowerCase();
+  const isMultipart = contentType.includes('multipart/form-data');
+
+  let rawBuffer: Buffer | null = null;
+  let originalName = 'upload.bin';
+  let declaredMimeType = '';
+  let consentConfirmed = false;
+  let companyId = 'canary-yellow-logistics';
+  let uploadSessionId = `sess_${Date.now()}`;
+  let knownShifts: string[] = [];
+  let knownOffices: string[] = [];
+  let skipOcrForValidationTest = false;
+
+  if (isMultipart) {
+    try {
+      await runMulterSingle(req, res);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'File exceeds the 10 MB per-file upload limit.' });
+        return;
+      }
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to parse uploaded file.' });
+      return;
+    }
+
+    const file = req.file;
+    consentConfirmed = parseConsentFlag(req.body?.consentConfirmed ?? req.body?.privacyConsent);
+    companyId = sanitizeTenantId(String(req.body?.companyId || req.headers['x-company-id'] || 'canary-yellow-logistics'));
+    uploadSessionId = sanitizeTenantId(String(req.body?.uploadSessionId || `sess_${Date.now()}`));
+    knownShifts = parseJsonStringArray(req.body?.knownShifts);
+    knownOffices = parseJsonStringArray(req.body?.knownOffices);
+    skipOcrForValidationTest = parseConsentFlag(req.body?.validateOnly);
+
+    if (!consentConfirmed) {
+      res.status(400).json({
+        error: 'Privacy authorization is required. Confirm permission to process employee details before uploading.',
+      });
+      return;
+    }
+    if (!file) {
+      res.status(400).json({
+        error: 'No file received in upload field "file". Choose a valid PDF, JPG, JPEG, PNG, or WEBP file.',
+      });
+      return;
+    }
+
+    rawBuffer = file.buffer;
+    originalName = file.originalname;
+    declaredMimeType = file.mimetype;
+  } else {
+    // Backwards-compatible JSON path (normalizes both base64Data and dataBase64)
+    const body = (req.body || {}) as Record<string, unknown>;
+    originalName = String(body.fileName || '').trim();
+    declaredMimeType = String(body.mimeType || '').trim();
+    consentConfirmed = parseConsentFlag(body.consentConfirmed ?? body.privacyConsent);
+    companyId = sanitizeTenantId(String(body.companyId || req.headers['x-company-id'] || 'canary-yellow-logistics'));
+    uploadSessionId = sanitizeTenantId(String(body.uploadSessionId || `sess_${Date.now()}`));
+    knownShifts = parseJsonStringArray(body.knownShifts);
+    knownOffices = parseJsonStringArray(body.knownOffices);
+    skipOcrForValidationTest = parseConsentFlag(body.validateOnly);
+
+    if (!consentConfirmed) {
+      res.status(400).json({
+        error: 'Privacy authorization is required. Confirm permission to process employee details before uploading.',
+      });
+      return;
+    }
+    const rawB64 = String(body.base64Data ?? body.dataBase64 ?? '').trim();
+    if (!originalName || rawB64.length < 4) {
+      res.status(400).json({
+        error: 'Missing file name or file data. Upload a valid PDF, JPG, JPEG, PNG, or WEBP file under 10 MB.',
+      });
+      return;
+    }
+    const cleaned = rawB64.includes(',') ? rawB64.split(',')[1].trim() : rawB64;
+    rawBuffer = Buffer.from(cleaned, 'base64');
+  }
+
+  const check = validateUploadedBinary({
+    buffer: rawBuffer,
+    originalName,
+    declaredMimeType,
+    consentConfirmed,
+  });
+
+  if (!check.valid || !check.detected) {
+    res.status(check.status).json({ error: check.error || 'Invalid uploaded file.' });
+    return;
+  }
+
+  const stored = savePrivateUpload({
+    companyId,
+    uploadSessionId,
+    buffer: rawBuffer,
+    originalName,
+    safeFileName: check.safeFileName,
+    mimeType: check.detected.mimeType,
+  });
+
+  const mimeType = check.detected.mimeType;
+  const mode = check.detected.mode;
+  const fileName = check.safeFileName;
+  const privateFileUrl = `/api/uploads/${stored.companyId}/${stored.uploadId}/file?companyId=${encodeURIComponent(stored.companyId)}`;
+
+  recordUploadedFileDb({
+    id: stored.uploadId,
+    companyId: stored.companyId,
+    uploadSessionId: stored.uploadSessionId,
+    fileName,
+    mimeType,
+    mode,
+    fileSizeBytes: stored.sizeBytes,
+    sha256: stored.sha256,
+    privatePath: stored.relativePath,
+    status: skipOcrForValidationTest ? 'completed' : 'processing',
+    consentConfirmed,
+  });
+
+  if (skipOcrForValidationTest) {
+    res.json({
+      uploadId: stored.uploadId,
+      companyId: stored.companyId,
+      uploadSessionId: stored.uploadSessionId,
+      fileName,
+      detectedMimeType: mimeType,
+      sizeBytes: stored.sizeBytes,
+      storageSaved: true,
+      privateFileUrl,
+      mode,
+      validatedOnly: true,
+      records: [],
+      warnings: [],
+      pagesDetected: 0,
+    });
+    return;
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({
+      error:
+        'File uploaded and stored securely, but OCR credentials are missing. Configure GEMINI_API_KEY on the server (or use Excel / CSV Upload for local parsing).',
+      uploadId: stored.uploadId,
+      privateFileUrl,
+      storageSaved: true,
+    });
+    return;
+  }
+
+  const cleanedBase64 = rawBuffer.toString('base64');
+  const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const systemInstruction = [
+    'You are an enterprise OCR and structured employee transportation data extraction engine.',
+    'Extract EVERY employee record visible across all tables, WhatsApp screenshots, handwritten lists, scanned documents, or multi-page PDFs.',
+    'For PDFs: read embedded text and visual scanned content across EVERY page and set pageNumber accurately for each record.',
+    'CRITICAL INTEGRITY RULES:',
+    '1. NEVER invent, guess, or fabricate missing employee names, phone numbers, employee IDs, addresses, PIN codes, or GPS coordinates.',
+    '2. If a field is missing, leave it as an empty string "".',
+    '3. If a field is blurry, partially occluded, ambiguous, or uncertain (e.g., handwritten digit), provide your best literal reading AND include the exact field key in uncertainFields.',
+    '4. Set confidence to "high" only when all key fields are clearly legible, "medium" if minor uncertainty exists, or "low" if handwriting/image quality makes key fields uncertain.',
+    '5. Valid keys for uncertainFields: employeeCode, name, phone, email, addressLine, city, state, pinCode, shiftName, pickupOrDrop, officeName.',
+    '6. Normalize pickupOrDrop strictly to "pickup", "drop", or "both" (default "" if not specified).',
+    knownShifts.length ? `Known company shifts (match only if clearly referenced): ${knownShifts.join(', ')}` : '',
+    knownOffices.length ? `Known company offices (match only if clearly referenced): ${knownOffices.join(', ')}` : '',
+    'If the document contains no readable employee records, return records: [] and explain why in warnings.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const contentBlock =
+    mimeType === 'application/pdf'
+      ? { type: 'document' as const, mime_type: mimeType, data: cleanedBase64 }
+      : { type: 'image' as const, mime_type: mimeType, data: cleanedBase64 };
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      store: false,
+      system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'low' },
+      input: [
+        contentBlock,
+        {
+          type: 'text',
+          text: `Extract all employee transportation records from "${fileName}" (mode: ${mode}). Return structured JSON following the required schema.`,
+        },
+      ],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            pagesDetected: { type: 'integer', description: 'Number of pages or distinct image panels detected.' },
+            warnings: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Document-level legibility or formatting warnings.',
+            },
+            records: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  pageNumber: { type: 'integer' },
+                  employeeCode: { type: 'string' },
+                  name: { type: 'string' },
+                  phone: { type: 'string' },
+                  email: { type: 'string' },
+                  addressLine: { type: 'string' },
+                  city: { type: 'string' },
+                  state: { type: 'string' },
+                  pinCode: { type: 'string' },
+                  shiftName: { type: 'string' },
+                  pickupOrDrop: { type: 'string' },
+                  officeName: { type: 'string' },
+                  confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+                  uncertainFields: { type: 'array', items: { type: 'string' } },
+                  notes: { type: 'string' },
+                },
+                required: ['name', 'addressLine', 'confidence', 'uncertainFields'],
+              },
+            },
+          },
+          required: ['pagesDetected', 'warnings', 'records'],
+        },
+      },
+    });
+
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      res.status(502).json({
+        error: 'The OCR engine returned an empty response. Please retry or check image clarity.',
+      });
+      return;
+    }
+
+    let parsedJson: { pagesDetected?: number; warnings?: string[]; records?: RawExtractedRecord[] };
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      res.status(502).json({
+        error: 'Could not parse structured output from the OCR engine. Please retry with a clearer scan.',
+      });
+      return;
+    }
+
+    const rawRecords = Array.isArray(parsedJson.records) ? parsedJson.records : [];
+    const seenCodes = new Set<string>();
+    const seenPhones = new Set<string>();
+    const seenNameAddr = new Set<string>();
+
+    const normalized = rawRecords.map((rec, idx) => {
+      const employeeCode = (rec.employeeCode || '').trim();
+      const name = (rec.name || '').trim();
+      const phone = (rec.phone || '').trim();
+      const email = (rec.email || '').trim();
+      const addressLine = (rec.addressLine || '').trim();
+      const city = (rec.city || '').trim();
+      const state = (rec.state || '').trim();
+      const pinCode = (rec.pinCode || '').trim();
+      const shiftName = (rec.shiftName || '').trim();
+      const officeName = (rec.officeName || '').trim();
+      const rawPd = (rec.pickupOrDrop || '').trim().toLowerCase();
+      const pickupOrDrop: 'pickup' | 'drop' | 'both' =
+        rawPd === 'pickup' ? 'pickup' : rawPd === 'drop' ? 'drop' : 'both';
+      const confidence: 'high' | 'medium' | 'low' =
+        rec.confidence === 'high' || rec.confidence === 'low' ? rec.confidence : 'medium';
+
+      const uncertainFields = Array.isArray(rec.uncertainFields)
+        ? rec.uncertainFields.map((f) => String(f).trim()).filter(Boolean)
+        : [];
+      const issues: string[] = [];
+
+      if (!name) issues.push('Missing employee name');
+      if (!addressLine) issues.push('Missing residential address');
+      const digits = normalizePhoneDigits(phone);
+      if (phone && (digits.length < 7 || digits.length > 15)) {
+        issues.push('Check mobile number format');
+        if (!uncertainFields.includes('phone')) uncertainFields.push('phone');
+      } else if (!phone) {
+        issues.push('Missing mobile number');
+      }
+      if (!city) issues.push('Missing city');
+      if (pinCode && !/^[A-Za-z0-9\s-]{4,10}$/.test(pinCode)) {
+        issues.push('Check PIN / postal code');
+        if (!uncertainFields.includes('pinCode')) uncertainFields.push('pinCode');
+      }
+      if (rec.notes) issues.push(rec.notes);
+
+      let isDuplicate = false;
+      const codeKey = employeeCode.toLowerCase();
+      const nameAddrKey = `${name.toLowerCase()}|${addressLine.toLowerCase()}`;
+      if (codeKey && seenCodes.has(codeKey)) {
+        isDuplicate = true;
+        issues.push(`Duplicate Employee ID (${employeeCode})`);
+      } else if (digits.length >= 7 && seenPhones.has(digits)) {
+        isDuplicate = true;
+        issues.push('Duplicate mobile number in uploaded batch');
+      } else if (name && addressLine && seenNameAddr.has(nameAddrKey)) {
+        isDuplicate = true;
+        issues.push('Duplicate name & address');
+      }
+      if (codeKey) seenCodes.add(codeKey);
+      if (digits.length >= 7) seenPhones.add(digits);
+      if (name && addressLine) seenNameAddr.add(nameAddrKey);
+
+      const validationStatus: 'valid' | 'needs_review' | 'duplicate' = isDuplicate
+        ? 'duplicate'
+        : confidence === 'low' || uncertainFields.length > 0 || !name || !addressLine || !city
+        ? 'needs_review'
+        : 'valid';
+
+      return {
+        tempId: `ext-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
+        sourceFileName: fileName,
+        pageNumber: typeof rec.pageNumber === 'number' && rec.pageNumber > 0 ? rec.pageNumber : 1,
+        employeeCode,
+        name,
+        phone,
+        email,
+        addressLine,
+        city,
+        state,
+        pinCode,
+        shiftName,
+        pickupOrDrop,
+        officeName,
+        confidence,
+        uncertainFields,
+        issues,
+        validationStatus,
+        isDuplicate,
+        selected: validationStatus !== 'duplicate',
+      };
+    });
+
+    const pagesDetected = typeof parsedJson.pagesDetected === 'number' ? parsedJson.pagesDetected : 1;
+    recordUploadedFileDb({
+      id: stored.uploadId,
+      companyId: stored.companyId,
+      uploadSessionId: stored.uploadSessionId,
+      fileName,
+      mimeType,
+      mode,
+      fileSizeBytes: stored.sizeBytes,
+      sha256: stored.sha256,
+      privatePath: stored.relativePath,
+      status: normalized.length > 0 ? 'completed' : 'partial',
+      extractedCount: normalized.length,
+      pagesDetected,
+      consentConfirmed,
+    });
+    if (normalized.length > 0) {
+      saveOcrExtractionRecordsDb(stored.companyId, stored.uploadId, normalized);
+    }
+
+    res.json({
+      uploadId: stored.uploadId,
+      companyId: stored.companyId,
+      uploadSessionId: stored.uploadSessionId,
+      fileName,
+      detectedMimeType: mimeType,
+      sizeBytes: stored.sizeBytes,
+      storageSaved: true,
+      privateFileUrl,
+      records: normalized,
+      warnings: Array.isArray(parsedJson.warnings) ? parsedJson.warnings : [],
+      pagesDetected,
+      provider: 'gemini_helium_ocr',
+    });
+  } catch (err: unknown) {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const message = err instanceof Error ? err.message : 'Unexpected OCR processing error.';
+    console.error('Smart Upload OCR error:', status, message);
+
+    if (status === 400 || status === 403 || message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')) {
+      res.status(status === 403 ? 403 : 400).json({
+        error: 'OCR API authentication failed. Please verify the API key in Settings > Secrets.',
+      });
+      return;
+    }
+    if (status === 429 || message.includes('RESOURCE_EXHAUSTED')) {
+      res.status(429).json({
+        error: 'OCR quota limit reached. Wait a moment and retry, or check your billing tier in Settings > Secrets.',
+      });
+      return;
+    }
+    res.status(status >= 400 && status < 600 ? status : 502).json({
+      error: `Document extraction failed: ${message.slice(0, 220)}`,
+    });
+  }
+});
+
 const geocodeSchema = z.object({
-  query: z.string().min(3).max(300),
+  query: z.string().min(3).max(400),
+});
+
+const reverseGeocodeSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
 });
 
 app.post('/api/geocode', async (req, res) => {
@@ -185,71 +1342,89 @@ app.post('/api/geocode', async (req, res) => {
     res.status(400).json({ error: 'Invalid geocode query.' });
     return;
   }
-  const q = parsed.data.query.trim();
-  const normalized = q.toLowerCase();
-  const cached = geocodeCache.get(normalized);
-  if (cached) {
-    res.json({ ...cached, cached: true });
-    return;
-  }
-
-  // Optional Google Geocoding API when server secret is configured
-  if (process.env.GOOGLE_MAPS_API_KEY) {
-    try {
-      const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&key=${encodeURIComponent(process.env.GOOGLE_MAPS_API_KEY)}`;
-      const gRes = await fetchWithTimeout(gUrl);
-      if (gRes.ok) {
-        const gData = (await gRes.json()) as {
-          status: string;
-          results?: Array<{
-            formatted_address: string;
-            geometry: { location: { lat: number; lng: number }; location_type: string };
-          }>;
-        };
-        const hit = gData.results?.[0];
-        if (gData.status === 'OK' && hit) {
-          const out = {
-            lat: Number(hit.geometry.location.lat.toFixed(6)),
-            lng: Number(hit.geometry.location.lng.toFixed(6)),
-            displayName: hit.formatted_address,
-            provider: 'google_geocoding',
-            confidence: hit.geometry.location_type === 'ROOFTOP' ? 'high' : 'medium',
-          };
-          boundedSet(geocodeCache, normalized, out);
-          res.json(out);
-          return;
-        }
-      }
-    } catch (err) {
-      console.warn('Google Geocoding error, trying Nominatim:', err instanceof Error ? err.message : String(err));
-    }
-  }
-
   try {
-    const url = `${NOMINATIM_BASE_URL}/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`;
-    const r = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA } }, 8000);
-    if (!r.ok) {
-      res.status(502).json({ error: 'Geocoding service returned an error. Verify the address or pin manually.' });
+    const result = await verifyAddress(parsed.data.query.trim());
+    if (!result.primary) {
+      res.status(404).json({
+        error: result.error || 'Address not found. Please refine the address or pin the location manually.',
+        status: 'failed',
+        parsed: result.parsed,
+        provider: result.provider,
+        candidates: [],
+      });
       return;
     }
-    const items = (await r.json()) as Array<{ lat: string; lon: string; display_name: string; importance?: number }>;
-    if (!items.length) {
-      res.status(404).json({ error: 'Address not found. Please refine the address or pin the location manually.' });
-      return;
-    }
-    const best = items[0];
-    const out = {
-      lat: Number(Number(best.lat).toFixed(6)),
-      lng: Number(Number(best.lon).toFixed(6)),
-      displayName: best.display_name,
-      provider: 'nominatim_osm',
-      confidence: (best.importance ?? 0) >= 0.45 ? 'high' : 'medium',
-    };
-    boundedSet(geocodeCache, normalized, out);
-    res.json(out);
+    res.json({
+      ...result.primary,
+      status: result.status,
+      parsed: result.parsed,
+      candidates: result.candidates,
+    });
   } catch (err) {
     console.error('Geocoding request error:', err);
     res.status(504).json({ error: 'Geocoding request timed out. Please try again or set coordinates on the map.' });
+  }
+});
+
+app.post('/api/geocode/verify', async (req, res) => {
+  const parsed = geocodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter at least 3 characters to verify an address.' });
+    return;
+  }
+  try {
+    const result = await verifyAddress(parsed.data.query.trim());
+    if (!result.primary) {
+      res.status(404).json({
+        ...result,
+        error: result.error || 'Address could not be verified. Check spelling or select the building pin on the map.',
+      });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Verify address error:', err);
+    res.status(504).json({
+      status: 'failed',
+      provider: getActiveGeocodingProviderLabel(),
+      error: 'Location verification timed out. Please retry.',
+      candidates: [],
+      primary: null,
+    });
+  }
+});
+
+// Live Address Autocomplete (Google -> Mapbox -> Photon OSM + India Post PIN verification)
+app.post('/api/geocode/suggest', async (req, res) => {
+  const parsed = geocodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter at least 3 characters to search addresses.' });
+    return;
+  }
+  try {
+    const result = await suggestAddresses(parsed.data.query.trim());
+    res.json(result);
+  } catch (err) {
+    console.error('Address suggest error:', err);
+    res.status(504).json({ error: 'Address search timed out. Try a shorter query or pin manually.' });
+  }
+});
+
+app.post('/api/geocode/reverse', async (req, res) => {
+  const parsed = reverseGeocodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Valid latitude and longitude are required.' });
+    return;
+  }
+  try {
+    const match = await reverseGeocode(parsed.data.lat, parsed.data.lng);
+    if (!match) {
+      res.status(404).json({ error: 'No address found for this map pin.' });
+      return;
+    }
+    res.json({ match });
+  } catch {
+    res.status(504).json({ error: 'Reverse geocoding timed out.' });
   }
 });
 
@@ -408,63 +1583,127 @@ app.post('/api/optimize', async (req, res) => {
       e.geocodeStatus !== 'invalid'
   );
 
-  // Build real road distance & duration matrix: index 0 = office, 1..N = valid employees
-  const points = [
-    { lat: payload.office.lat, lng: payload.office.lng },
-    ...validEmployees.map((e) => ({ lat: e.lat!, lng: e.lng! })),
-  ];
+  const companyExists = Boolean(getCompany(payload.office.companyId));
+  const jobId = companyExists
+    ? createRouteJobDb({
+        companyId: payload.office.companyId,
+        officeId: payload.office.id,
+        shiftId: payload.shift.id,
+        rosterDate: payload.rosterDate,
+        tripType: payload.tripType,
+        employeeCount: validEmployees.length,
+        vehicleCount: payload.vehicles.length,
+      })
+    : `job-ephemeral-${Date.now()}`;
 
-  const matrix = points.length >= 2 ? await fetchOsrmMatrix(points) : buildHaversineFallbackMatrix(points);
+  try {
+    // Build real road distance & duration matrix: index 0 = office, 1..N = valid employees
+    const points = [
+      { lat: payload.office.lat, lng: payload.office.lng },
+      ...validEmployees.map((e) => ({ lat: e.lat!, lng: e.lng! })),
+    ];
 
-  // Compute 3 feasible alternatives (Balanced, Distance-First, Fastest Ride)
-  const alternatives = solveCVRPTWAlternatives({
-    ...payload,
-    employees: activeEmployees,
-    validEmployees,
-    matrix,
-  });
+    const matrix = points.length >= 2 ? await fetchOsrmMatrix(points) : buildHaversineFallbackMatrix(points);
 
-  // Enrich the recommended Balanced plan routes with real OSRM road polylines (up to 16 cabs in parallel batches of 4)
-  const primary = alternatives[0];
-  if (primary && primary.routes.length > 0 && matrix.provider === 'osrm') {
-    const batchSize = 4;
-    for (let i = 0; i < Math.min(primary.routes.length, 16); i += batchSize) {
-      const slice = primary.routes.slice(i, i + batchSize);
-      await Promise.all(
-        slice.map(async (route) => {
-          const waypoints =
-            route.tripType === 'pickup'
-              ? [
-                  ...route.stops.map((s) => ({ lat: s.lat, lng: s.lng })),
-                  { lat: payload.office.lat, lng: payload.office.lng },
-                ]
-              : [
-                  { lat: payload.office.lat, lng: payload.office.lng },
-                  ...route.stops.map((s) => ({ lat: s.lat, lng: s.lng })),
-                ];
-          const geo = await fetchOsrmRouteGeometry(waypoints);
-          if (geo.geometry.length >= 2) {
-            route.geometry = geo.geometry;
-            route.geometrySource = geo.source;
-          }
-        })
-      );
+    // Compute 3 feasible alternatives (Balanced, Distance-First, Fastest Ride)
+    const alternatives = solveCVRPTWAlternatives({
+      ...payload,
+      employees: activeEmployees,
+      validEmployees,
+      matrix,
+    });
+
+    // Enrich the recommended Balanced plan routes with real OSRM road polylines (up to 16 cabs in parallel batches of 4)
+    const primary = alternatives[0];
+    if (primary && primary.routes.length > 0 && matrix.provider === 'osrm') {
+      const batchSize = 4;
+      for (let i = 0; i < Math.min(primary.routes.length, 16); i += batchSize) {
+        const slice = primary.routes.slice(i, i + batchSize);
+        await Promise.all(
+          slice.map(async (route) => {
+            const waypoints =
+              route.tripType === 'pickup'
+                ? [
+                    ...route.stops.map((s) => ({ lat: s.lat, lng: s.lng })),
+                    { lat: payload.office.lat, lng: payload.office.lng },
+                  ]
+                : [
+                    { lat: payload.office.lat, lng: payload.office.lng },
+                    ...route.stops.map((s) => ({ lat: s.lat, lng: s.lng })),
+                  ];
+            const geo = await fetchOsrmRouteGeometry(waypoints);
+            if (geo.geometry.length >= 2) {
+              route.geometry = geo.geometry;
+              route.geometrySource = geo.source;
+            }
+          })
+        );
+      }
     }
-  }
 
-  res.json({
-    routingProvider:
+    const routingProvider =
       matrix.provider === 'osrm'
         ? 'OSRM Road Matrix (OpenStreetMap)'
         : matrix.provider === 'google_routes'
         ? 'Google Routes API'
-        : 'Geometric Fallback (1.32x road factor)',
-    solverEngine: process.env.OPTIMIZATION_SERVICE_URL
+        : 'Geometric Fallback (1.32x road factor)';
+
+    const solverEngine = process.env.OPTIMIZATION_SERVICE_URL
       ? 'Google OR-Tools CVRPTW (External)'
-      : 'SmartCab Multi-Objective CVRPTW Engine',
-    matrixNote: matrix.note,
-    alternatives,
-  });
+      : 'SmartCab Multi-Objective CVRPTW Engine';
+
+    let savedRoster = null;
+    if (companyExists && primary) {
+      const now = new Date().toISOString();
+      savedRoster = saveRosterDb({
+        id: `rst-${Date.now()}`,
+        companyId: payload.office.companyId,
+        officeId: payload.office.id,
+        officeName: payload.office.name,
+        shiftId: payload.shift.id,
+        shiftName: payload.shift.name,
+        shiftCrossesMidnight: payload.shift.crossesMidnight,
+        rosterDate: payload.rosterDate,
+        tripType: payload.tripType,
+        status: 'draft',
+        routingProvider,
+        solverEngine,
+        totalEmployees: activeEmployees.length,
+        assignedEmployees: primary.assignedEmployees,
+        totalDistanceKm: primary.totalDistanceKm,
+        totalDurationMin: primary.totalDurationMin,
+        routes: primary.routes,
+        unassigned: primary.unassigned,
+        constraints: payload.constraints,
+        weights: payload.weights,
+        createdAt: now,
+        updatedAt: now,
+      });
+      completeRouteJobDb(jobId, {
+        status: 'completed',
+        routingProvider,
+        solverEngine,
+        rosterId: savedRoster.id,
+      });
+    }
+
+    res.json({
+      jobId,
+      roster: savedRoster,
+      routingProvider,
+      solverEngine,
+      matrixNote: matrix.note,
+      alternatives,
+    });
+  } catch (err) {
+    if (companyExists) {
+      completeRouteJobDb(jobId, {
+        status: 'failed',
+        errorMessage: err instanceof Error ? err.message : 'Optimization failed.',
+      });
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Route optimization failed.' });
+  }
 });
 
 // Mount Vite dev server in development or static dist in production

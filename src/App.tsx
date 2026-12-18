@@ -7,27 +7,21 @@ import { AppProvider, useApp } from './context/AppContext.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
 import { WorkspaceShell } from './components/WorkspaceShell.tsx';
 import { DashboardView } from './components/views/DashboardView.tsx';
+import { CreateRosterView } from './components/views/CreateRosterView.tsx';
 import { SuperAdminView } from './components/views/SuperAdminView.tsx';
 import { EmployeesView } from './components/views/EmployeesView.tsx';
-import { ImportView } from './components/views/ImportView.tsx';
-import { OfficesView, ShiftsView } from './components/views/OfficesAndShiftsView.tsx';
-import { DriversView, VehiclesView, VendorsView } from './components/views/FleetView.tsx';
-import { OptimizerView } from './components/views/OptimizerView.tsx';
-import { RosterView } from './components/views/RosterView.tsx';
-import { MapExplorerView } from './components/views/MapExplorerView.tsx';
+import {
+  FleetHubView,
+  RoutesAndMapView,
+  SettingsHubView,
+  ShiftScheduleHubView,
+} from './components/views/HubViews.tsx';
 import {
   DriverPortalView,
   EmployeePortalView,
   VendorPortalView,
 } from './components/views/PortalsView.tsx';
 import { ReportsView } from './components/views/ReportsView.tsx';
-import {
-  AuditLogsView,
-  NotificationsView,
-  ProfileView,
-  SettingsView,
-  SubscriptionsView,
-} from './components/views/AdminMiscViews.tsx';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -45,13 +39,13 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F4F6F9] p-6">
-          <div className="max-w-md rounded-lg border border-red-200 bg-white p-6 text-center">
+        <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
+          <div className="max-w-md rounded-xl border border-red-200 bg-white p-6 text-center">
             <h1 className="text-lg font-bold text-[#0B1F3A]">Something went wrong</h1>
             <p className="mt-2 text-xs text-slate-600">{this.state.message}</p>
             <button
               onClick={() => window.location.reload()}
-              className="mt-4 rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              className="mt-4 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
             >
               Reload Application
             </button>
@@ -76,26 +70,31 @@ const AppRouter: React.FC = () => {
         return <SuperAdminView />;
       case 'dashboard':
         return <DashboardView />;
+      case 'create_roster':
+        return <CreateRosterView initialInputTab="image" />;
+      case 'smart_upload':
+        return <CreateRosterView initialInputTab="image" />;
+      case 'import':
+        return <CreateRosterView initialInputTab="spreadsheet" />;
+      case 'optimizer':
+        return <CreateRosterView initialInputTab="manual" />;
       case 'employees':
         return <EmployeesView />;
-      case 'import':
-        return <ImportView />;
-      case 'offices':
-        return <OfficesView />;
-      case 'shifts':
-        return <ShiftsView />;
-      case 'vendors':
-        return <VendorsView />;
-      case 'vehicles':
-        return <VehiclesView />;
-      case 'drivers':
-        return <DriversView />;
-      case 'optimizer':
-        return <OptimizerView />;
-      case 'roster':
-        return <RosterView />;
       case 'map':
-        return <MapExplorerView />;
+      case 'roster':
+        return <RoutesAndMapView />;
+      case 'fleet':
+      case 'vehicles':
+        return <FleetHubView initialTab="vehicles" />;
+      case 'drivers':
+        return <FleetHubView initialTab="drivers" />;
+      case 'vendors':
+        return <FleetHubView initialTab="vendors" />;
+      case 'schedule':
+      case 'shifts':
+        return <ShiftScheduleHubView initialTab="shifts" />;
+      case 'offices':
+        return <ShiftScheduleHubView initialTab="offices" />;
       case 'employee_portal':
         return <EmployeePortalView />;
       case 'driver_portal':
@@ -104,16 +103,16 @@ const AppRouter: React.FC = () => {
         return <VendorPortalView />;
       case 'reports':
         return <ReportsView />;
-      case 'subscriptions':
-        return <SubscriptionsView />;
       case 'settings':
-        return <SettingsView />;
-      case 'profile':
-        return <ProfileView />;
+        return <SettingsHubView initialTab="company" />;
+      case 'subscriptions':
+        return <SettingsHubView initialTab="billing" />;
       case 'notifications':
-        return <NotificationsView />;
+        return <SettingsHubView initialTab="notifications" />;
       case 'audit_logs':
-        return <AuditLogsView />;
+        return <SettingsHubView initialTab="audit" />;
+      case 'profile':
+        return <SettingsHubView initialTab="profile" />;
       default:
         return <DashboardView />;
     }

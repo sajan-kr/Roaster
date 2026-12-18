@@ -103,8 +103,10 @@ export const SettingsView: React.FC = () => {
         <dl className="mt-4 space-y-2.5 text-xs">
           {[
             ['Road Routing Matrix', integrations.routingProvider],
+            ['Document OCR (PDF / Images)', integrations.ocrConfigured ? 'Configured (server-side)' : 'Setup required (GEMINI_API_KEY)'],
+            ['Private Document Storage', 'Tenant-isolated server storage'],
             ['Google Maps API Key', integrations.googleMapsConfigured ? 'Configured' : 'Optional (using OSRM)'],
-            ['OR-Tools Microservice', integrations.orToolsConfigured ? 'Connected' : 'Optional (built-in CVRPTW active)'],
+            ['OR-Tools Microservice', integrations.orToolsConfigured ? 'Connected' : 'Optional (built-in engine active)'],
             ['Stripe Billing', integrations.paymentsConfigured ? 'Configured' : 'Setup required'],
             ['SMTP Email Alerts', integrations.emailConfigured ? 'Configured' : 'In-app feed only'],
             ['WhatsApp Business API', integrations.whatsappConfigured ? 'Configured' : 'Setup required'],

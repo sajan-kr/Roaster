@@ -10,17 +10,21 @@
   --color-navy-900: #0B1F3A;
   --color-navy-800: #122B4E;
   --color-navy-700: #1B3B66;
-  --color-amber-accent: #F59E0B;
-  --color-amber-hover: #D97706;
-  --color-canvas: #F4F6F9;
+  --color-primary-blue: #1D4ED8;
+  --color-primary-blue-hover: #1E40AF;
+  --color-canary: #F5C518;
+  --color-canary-hover: #EAB308;
+  --color-amber-accent: #F5C518;
+  --color-amber-hover: #EAB308;
+  --color-canvas: #F8FAFC;
 }
 
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f4f6f9;
-    color: #0f172a;
+    background-color: #f8fafc;
+    color: #0b1f3a;
     margin: 0;
   }
 

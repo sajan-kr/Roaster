@@ -190,3 +190,112 @@ export function buildEmployeeReportRows(employees: EmployeeFull[], rosters: Rost
     };
   });
 }
+
+export function buildDriverRouteSheetRows(roster: Roster, companyName: string) {
+  const rows: Record<string, string | number>[] = [];
+  for (const r of roster.routes) {
+    for (const s of r.stops) {
+      rows.push({
+        Company: companyName,
+        RosterDate: roster.rosterDate,
+        Shift: roster.shiftName,
+        TripType: roster.tripType.toUpperCase(),
+        CabNumber: r.routeLabel,
+        VehicleNumber: r.vehicleNumber,
+        DriverName: r.driverName,
+        DriverPhone: r.driverPhone,
+        StopSequence: s.sequence,
+        EmployeeName: s.employeeName,
+        EmployeeCode: s.employeeCode,
+        PickupAddress: `${s.locality}, ${s.city}`,
+        PickupDate: s.etaDate,
+        PickupTime: s.etaTime,
+        OfficeDestination: r.officeName,
+        OfficeETA: `${r.officeArrivalDate} ${r.officeArrivalTime}`,
+      });
+    }
+  }
+  return rows;
+}
+
+export function exportCabWiseRosterPdf(roster: Roster, companyName: string) {
+  const doc = new jsPDF({ orientation: 'portrait' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFillColor(11, 31, 58);
+  doc.rect(0, 0, pageWidth, 24, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(14);
+  doc.text(`${companyName} — Cab-wise Roster`, 14, 12);
+  doc.setFontSize(9);
+  doc.setTextColor(245, 197, 24);
+  doc.text(
+    `Date: ${roster.rosterDate}  |  Shift: ${roster.shiftName}  |  Trip: ${roster.tripType.toUpperCase()}  |  Office: ${roster.officeName}`,
+    14,
+    19
+  );
+
+  let y = 32;
+  roster.routes.forEach((rt, idx) => {
+    if (y > 240 && idx > 0) {
+      doc.addPage();
+      y = 18;
+    }
+    doc.setTextColor(11, 31, 58);
+    doc.setFontSize(10);
+    doc.text(
+      `${rt.routeLabel}  |  ${rt.vehicleNumber} (${rt.vehicleType})  |  Driver: ${rt.driverName} (${rt.driverPhone})`,
+      14,
+      y
+    );
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `Distance: ${rt.totalDistanceKm} km  |  Duration: ${rt.totalDurationMin} min  |  ${rt.tripType === 'pickup' ? 'Office Arrival' : 'Departure'}: ${rt.officeArrivalDate} ${rt.officeArrivalTime}`,
+      14,
+      y + 5
+    );
+
+    autoTable(doc, {
+      startY: y + 8,
+      head: [['Stop', 'Employee', 'Code', 'Address', 'ETA']],
+      body: rt.stops.map((s) => [
+        `#${s.sequence}`,
+        s.employeeName,
+        s.employeeCode,
+        `${s.locality}, ${s.city}`,
+        `${s.etaTime} (${s.etaDate})`,
+      ]),
+      styles: { fontSize: 8, cellPadding: 2.2 },
+      headStyles: { fillColor: [29, 78, 216], textColor: [255, 255, 255] },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      margin: { left: 14, right: 14 },
+    });
+
+    const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+    y = lastY + 10;
+  });
+
+  doc.save(`smartcab_cabwise_roster_${roster.rosterDate}.pdf`);
+}
+
+export function exportDriverRouteSheetPdf(roster: Roster, companyName: string) {
+  const rows = buildDriverRouteSheetRows(roster, companyName);
+  exportTableToPdf(
+    `smartcab_driver_sheet_${roster.rosterDate}.pdf`,
+    `${companyName} — Driver Route Sheet`,
+    `Date: ${roster.rosterDate} · Shift: ${roster.shiftName} · Office: ${roster.officeName}`,
+    ['Cab', 'Vehicle', 'Driver', 'Phone', 'Stop', 'Employee', 'Address', 'ETA'],
+    rows.map((r) => [
+      r.CabNumber,
+      r.VehicleNumber,
+      r.DriverName,
+      r.DriverPhone,
+      r.StopSequence,
+      r.EmployeeName,
+      r.PickupAddress,
+      `${r.PickupTime} (${r.PickupDate})`,
+    ])
+  );
+}
+
