@@ -1,0 +1,437 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'sajan@purplehires.com';
+    }
+
+    function memberPath(companyId) {
+      return /databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid);
+    }
+
+    function isCompanyMember(companyId) {
+      return isSignedIn()
+        && exists(memberPath(companyId))
+        && get(memberPath(companyId)).data.status == 'active';
+    }
+
+    function memberRole(companyId) {
+      return get(memberPath(companyId)).data.role;
+    }
+
+    function isCompanyAdmin(companyId) {
+      return isSuperAdmin() || (isCompanyMember(companyId) && memberRole(companyId) == 'company_admin');
+    }
+
+    function isCompanyOwner(companyId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/companies/$(companyId))
+        && get(/databases/$(database)/documents/companies/$(companyId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidCoord(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    // Validation blueprints
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'companyId', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'companyId', 'updatedAt'])
+        && data.uid == uid
+        && isValidString(data.email, 3, 200)
+        && isValidString(data.displayName, 1, 120)
+        && data.role in ['super_admin', 'company_admin', 'vendor', 'driver', 'employee']
+        && isValidString(data.companyId, 1, 128)
+        && isValidString(data.updatedAt, 10, 40);
+    }
+
+    function isValidPlan(data, planId) {
+      return data.keys().hasAll(['id', 'name', 'monthlyPriceUsd', 'maxEmployees', 'maxVehicles', 'maxOffices', 'maxAdmins', 'maxOptimizationsPerMonth'])
+        && data.keys().hasOnly(['id', 'name', 'monthlyPriceUsd', 'maxEmployees', 'maxVehicles', 'maxOffices', 'maxAdmins', 'maxOptimizationsPerMonth'])
+        && data.id == planId
+        && isValidString(data.name, 2, 80)
+        && data.monthlyPriceUsd is number && data.monthlyPriceUsd >= 0
+        && data.maxEmployees is int && data.maxEmployees >= 1
+        && data.maxVehicles is int && data.maxVehicles >= 1
+        && data.maxOffices is int && data.maxOffices >= 1
+        && data.maxAdmins is int && data.maxAdmins >= 1
+        && data.maxOptimizationsPerMonth is int && data.maxOptimizationsPerMonth >= 1;
+    }
+
+    function isValidCompany(data, companyId) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'status', 'planId', 'city', 'country', 'contactEmail', 'optimizationsUsed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerUid', 'status', 'planId', 'city', 'country', 'contactEmail', 'optimizationsUsed', 'createdAt', 'updatedAt', 'settings'])
+        && data.id == companyId
+        && isValidString(data.name, 2, 160)
+        && isValidString(data.ownerUid, 1, 128)
+        && data.status in ['active', 'pending', 'suspended']
+        && isValidString(data.planId, 1, 64)
+        && isValidString(data.city, 1, 100)
+        && isValidString(data.country, 1, 100)
+        && isValidString(data.contactEmail, 3, 200)
+        && data.optimizationsUsed is int && data.optimizationsUsed >= 0
+        && isValidString(data.createdAt, 10, 40)
+        && isValidString(data.updatedAt, 10, 40);
+    }
+
+    function isValidMember(data, companyId, memberUid) {
+      return data.keys().hasAll(['uid', 'companyId', 'role', 'email', 'status'])
+        && data.keys().hasOnly(['uid', 'companyId', 'role', 'email', 'status', 'linkedRecordId'])
+        && data.uid == memberUid
+        && data.companyId == companyId
+        && data.role in ['company_admin', 'vendor', 'driver', 'employee']
+        && isValidString(data.email, 3, 200)
+        && data.status in ['active', 'revoked'];
+    }
+
+    function isValidOffice(data, companyId, officeId) {
+      return data.keys().hasAll(['id', 'companyId', 'name', 'address', 'city', 'lat', 'lng'])
+        && data.keys().hasOnly(['id', 'companyId', 'name', 'address', 'city', 'lat', 'lng', 'pinCode'])
+        && data.id == officeId
+        && data.companyId == companyId
+        && isValidString(data.name, 1, 140)
+        && isValidString(data.address, 1, 300)
+        && isValidString(data.city, 1, 100)
+        && isValidCoord(data.lat, -90, 90)
+        && isValidCoord(data.lng, -180, 180);
+    }
+
+    function isValidShift(data, companyId, shiftId) {
+      return data.keys().hasAll(['id', 'companyId', 'name', 'startTime', 'endTime', 'reportingTime', 'crossesMidnight', 'pickupWindowMinutes'])
+        && data.keys().hasOnly(['id', 'companyId', 'name', 'startTime', 'endTime', 'reportingTime', 'crossesMidnight', 'pickupWindowMinutes', 'type'])
+        && data.id == shiftId
+        && data.companyId == companyId
+        && isValidString(data.name, 1, 100)
+        && data.startTime is string && data.startTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.endTime is string && data.endTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.reportingTime is string && data.reportingTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.crossesMidnight is bool
+        && data.pickupWindowMinutes is int && data.pickupWindowMinutes >= 10 && data.pickupWindowMinutes <= 240;
+    }
+
+    function isValidEmployee(data, companyId, employeeId) {
+      return data.keys().hasAll(['id', 'companyId', 'employeeCode', 'name', 'officeId', 'shiftId', 'serviceType', 'status', 'city', 'geocodeStatus'])
+        && data.keys().hasOnly(['id', 'companyId', 'employeeCode', 'name', 'officeId', 'shiftId', 'serviceType', 'status', 'city', 'geocodeStatus', 'lat', 'lng', 'locality', 'preferredPickupWindow'])
+        && data.id == employeeId
+        && data.companyId == companyId
+        && isValidString(data.employeeCode, 1, 64)
+        && isValidString(data.name, 1, 140)
+        && isValidString(data.officeId, 1, 128)
+        && isValidString(data.shiftId, 1, 128)
+        && data.serviceType in ['pickup', 'drop', 'both']
+        && data.status in ['active', 'inactive']
+        && isValidString(data.city, 1, 100)
+        && data.geocodeStatus in ['verified', 'needs_review', 'invalid', 'pending'];
+    }
+
+    function isValidEmployeeAddress(data, companyId, employeeId) {
+      return data.keys().hasAll(['employeeId', 'companyId', 'mobile', 'email', 'addressLine', 'city', 'state', 'pinCode'])
+        && data.keys().hasOnly(['employeeId', 'companyId', 'mobile', 'email', 'addressLine', 'city', 'state', 'pinCode'])
+        && data.employeeId == employeeId
+        && data.companyId == companyId
+        && isValidString(data.mobile, 3, 40)
+        && isValidString(data.email, 3, 200)
+        && isValidString(data.addressLine, 2, 320)
+        && isValidString(data.city, 1, 100)
+        && isValidString(data.state, 1, 100)
+        && isValidString(data.pinCode, 2, 20);
+    }
+
+    function isValidVendor(data, companyId, vendorId) {
+      return data.keys().hasAll(['id', 'companyId', 'name', 'contactPerson', 'phone', 'email', 'status'])
+        && data.keys().hasOnly(['id', 'companyId', 'name', 'contactPerson', 'phone', 'email', 'status'])
+        && data.id == vendorId
+        && data.companyId == companyId
+        && isValidString(data.name, 1, 140)
+        && isValidString(data.contactPerson, 1, 120)
+        && isValidString(data.phone, 3, 40)
+        && isValidString(data.email, 3, 200)
+        && data.status in ['active', 'inactive'];
+    }
+
+    function isValidVehicle(data, companyId, vehicleId) {
+      return data.keys().hasAll(['id', 'companyId', 'vehicleNumber', 'vehicleType', 'capacity', 'vendorId', 'available', 'status'])
+        && data.keys().hasOnly(['id', 'companyId', 'vehicleNumber', 'vehicleType', 'capacity', 'vendorId', 'assignedDriverId', 'available', 'status'])
+        && data.id == vehicleId
+        && data.companyId == companyId
+        && isValidString(data.vehicleNumber, 2, 40)
+        && isValidString(data.vehicleType, 2, 60)
+        && data.capacity is int && data.capacity >= 1 && data.capacity <= 60
+        && isValidString(data.vendorId, 1, 128)
+        && data.available is bool
+        && data.status in ['active', 'maintenance', 'inactive'];
+    }
+
+    function isValidDriver(data, companyId, driverId) {
+      return data.keys().hasAll(['id', 'companyId', 'name', 'phone', 'licenseStatus', 'vendorId', 'available', 'status'])
+        && data.keys().hasOnly(['id', 'companyId', 'name', 'phone', 'licenseStatus', 'vendorId', 'assignedVehicleId', 'available', 'status'])
+        && data.id == driverId
+        && data.companyId == companyId
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.phone, 3, 40)
+        && data.licenseStatus in ['verified', 'pending', 'expired']
+        && isValidString(data.vendorId, 1, 128)
+        && data.available is bool
+        && data.status in ['active', 'inactive'];
+    }
+
+    function isValidRoster(data, companyId, rosterId) {
+      return data.keys().hasAll(['id', 'companyId', 'officeId', 'shiftId', 'rosterDate', 'tripType', 'status', 'routingProvider', 'totalEmployees', 'assignedEmployees', 'totalDistanceKm'])
+        && data.keys().hasOnly(['id', 'companyId', 'officeId', 'officeName', 'shiftId', 'shiftName', 'shiftCrossesMidnight', 'rosterDate', 'tripType', 'status', 'routingProvider', 'solverEngine', 'totalEmployees', 'assignedEmployees', 'totalDistanceKm', 'totalDurationMin', 'routes', 'unassigned', 'constraints', 'weights', 'createdAt', 'updatedAt', 'approvedBy', 'lockedAt', 'isDemoData'])
+        && data.id == rosterId
+        && data.companyId == companyId
+        && isValidString(data.officeId, 1, 128)
+        && isValidString(data.shiftId, 1, 128)
+        && isValidString(data.rosterDate, 8, 20)
+        && data.tripType in ['pickup', 'drop']
+        && data.status in ['draft', 'approved', 'locked']
+        && isValidString(data.routingProvider, 2, 80)
+        && data.totalEmployees is int && data.totalEmployees >= 0
+        && data.assignedEmployees is int && data.assignedEmployees >= 0
+        && data.totalDistanceKm is number && data.totalDistanceKm >= 0;
+    }
+
+    function isValidComplaint(data, companyId, complaintId) {
+      return data.keys().hasAll(['id', 'companyId', 'type', 'summary', 'status', 'createdByUid'])
+        && data.keys().hasOnly(['id', 'companyId', 'employeeId', 'type', 'summary', 'status', 'createdByUid', 'proposedAddress', 'createdAt', 'resolutionNote'])
+        && data.id == complaintId
+        && data.companyId == companyId
+        && data.type in ['address_correction', 'missed_pickup', 'vehicle_issue', 'route_feedback', 'replacement_request']
+        && isValidString(data.summary, 3, 500)
+        && data.status in ['open', 'in_review', 'resolved']
+        && isValidString(data.createdByUid, 1, 128);
+    }
+
+    function isValidNotification(data, companyId, notificationId) {
+      return data.keys().hasAll(['id', 'companyId', 'title', 'message', 'category', 'read'])
+        && data.keys().hasOnly(['id', 'companyId', 'title', 'message', 'category', 'read', 'createdAt'])
+        && data.id == notificationId
+        && data.companyId == companyId
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.message, 1, 400)
+        && data.category in ['roster', 'fleet', 'complaint', 'trip', 'system']
+        && data.read is bool;
+    }
+
+    function isValidAuditLog(data, companyId, logId) {
+      return data.keys().hasAll(['id', 'companyId', 'actorEmail', 'action', 'target', 'createdAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'actorEmail', 'action', 'target', 'createdAt', 'details'])
+        && data.id == logId
+        && data.companyId == companyId
+        && isValidString(data.actorEmail, 3, 200)
+        && isValidString(data.action, 2, 100)
+        && isValidString(data.target, 1, 200)
+        && isValidString(data.createdAt, 10, 40);
+    }
+
+    // Users (PII-private)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(uid) && isVerified() && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && (incoming().role != 'super_admin' || isSuperAdmin());
+      allow update: if isValidId(uid) && isVerified()
+        && isValidUserProfile(incoming(), uid)
+        && (
+          isSuperAdmin() ||
+          (request.auth.uid == uid
+            && incoming().uid == existing().uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isSuperAdmin();
+    }
+
+    // SaaS Subscription Plans
+    match /subscriptionPlans/{planId} {
+      allow get: if isValidId(planId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(planId) && isSuperAdmin() && isValidPlan(incoming(), planId);
+      allow delete: if isValidId(planId) && isSuperAdmin();
+    }
+
+    // Multi-tenant Companies
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && (isSuperAdmin() || isCompanyOwner(companyId) || isCompanyMember(companyId));
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(companyId) && isVerified()
+        && isValidCompany(incoming(), companyId)
+        && (isSuperAdmin() || incoming().ownerUid == request.auth.uid);
+      allow update: if isValidId(companyId) && isVerified()
+        && isValidCompany(incoming(), companyId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && (
+          isSuperAdmin() ||
+          (isCompanyAdmin(companyId)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().status == existing().status
+            && incoming().planId == existing().planId)
+        );
+      allow delete: if isValidId(companyId) && isSuperAdmin();
+
+      // Tenant RBAC Memberships
+      match /members/{memberUid} {
+        allow get: if isValidId(companyId) && isValidId(memberUid)
+          && (isCompanyAdmin(companyId) || (isSignedIn() && request.auth.uid == memberUid));
+        allow list: if isCompanyAdmin(companyId);
+        allow create: if isValidId(companyId) && isValidId(memberUid) && isVerified()
+          && isValidMember(incoming(), companyId, memberUid)
+          && (isCompanyAdmin(companyId) || isCompanyOwner(companyId));
+        allow update: if isValidId(companyId) && isValidId(memberUid) && isVerified()
+          && isValidMember(incoming(), companyId, memberUid)
+          && isCompanyAdmin(companyId);
+        allow delete: if isValidId(companyId) && isValidId(memberUid) && isCompanyAdmin(companyId);
+      }
+
+      // Offices
+      match /offices/{officeId} {
+        allow get: if isValidId(companyId) && isValidId(officeId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(officeId) && isCompanyAdmin(companyId)
+          && isValidOffice(incoming(), companyId, officeId);
+        allow delete: if isValidId(companyId) && isValidId(officeId) && isCompanyAdmin(companyId);
+      }
+
+      // Shifts
+      match /shifts/{shiftId} {
+        allow get: if isValidId(companyId) && isValidId(shiftId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(shiftId) && isCompanyAdmin(companyId)
+          && isValidShift(incoming(), companyId, shiftId);
+        allow delete: if isValidId(companyId) && isValidId(shiftId) && isCompanyAdmin(companyId);
+      }
+
+      // Employees (operational non-PII)
+      match /employees/{employeeId} {
+        allow get: if isValidId(companyId) && isValidId(employeeId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(employeeId) && isCompanyAdmin(companyId)
+          && isValidEmployee(incoming(), companyId, employeeId);
+        allow delete: if isValidId(companyId) && isValidId(employeeId) && isCompanyAdmin(companyId);
+      }
+
+      // Employee Residential Addresses (strict PII isolation)
+      match /employeeAddresses/{employeeId} {
+        allow get: if isValidId(companyId) && isValidId(employeeId)
+          && (isCompanyAdmin(companyId) || (isCompanyMember(companyId) && get(memberPath(companyId)).data.linkedRecordId == employeeId));
+        allow list: if isCompanyAdmin(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(employeeId) && isCompanyAdmin(companyId)
+          && isValidEmployeeAddress(incoming(), companyId, employeeId);
+        allow delete: if isValidId(companyId) && isValidId(employeeId) && isCompanyAdmin(companyId);
+      }
+
+      // Vendors
+      match /vendors/{vendorId} {
+        allow get: if isValidId(companyId) && isValidId(vendorId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(vendorId) && isCompanyAdmin(companyId)
+          && isValidVendor(incoming(), companyId, vendorId);
+        allow delete: if isValidId(companyId) && isValidId(vendorId) && isCompanyAdmin(companyId);
+      }
+
+      // Vehicles
+      match /vehicles/{vehicleId} {
+        allow get: if isValidId(companyId) && isValidId(vehicleId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(vehicleId)
+          && isValidVehicle(incoming(), companyId, vehicleId)
+          && (isCompanyAdmin(companyId) || (isCompanyMember(companyId) && memberRole(companyId) == 'vendor'));
+        allow delete: if isValidId(companyId) && isValidId(vehicleId) && isCompanyAdmin(companyId);
+      }
+
+      // Drivers
+      match /drivers/{driverId} {
+        allow get: if isValidId(companyId) && isValidId(driverId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(driverId)
+          && isValidDriver(incoming(), companyId, driverId)
+          && (isCompanyAdmin(companyId) || (isCompanyMember(companyId) && memberRole(companyId) == 'vendor'));
+        allow delete: if isValidId(companyId) && isValidId(driverId) && isCompanyAdmin(companyId);
+      }
+
+      // Rosters
+      match /rosters/{rosterId} {
+        allow get: if isValidId(companyId) && isValidId(rosterId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(rosterId) && isCompanyAdmin(companyId)
+          && isValidRoster(incoming(), companyId, rosterId);
+        allow update: if isValidId(companyId) && isValidId(rosterId)
+          && isValidRoster(incoming(), companyId, rosterId)
+          && (
+            isCompanyAdmin(companyId) ||
+            (isCompanyMember(companyId) && memberRole(companyId) == 'driver'
+              && existing().status != 'locked'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['routes', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(rosterId) && isCompanyAdmin(companyId);
+      }
+
+      // Complaints & Address Correction Requests
+      match /complaints/{complaintId} {
+        allow get: if isValidId(companyId) && isValidId(complaintId)
+          && (isCompanyAdmin(companyId) || (isCompanyMember(companyId) && resource.data.createdByUid == request.auth.uid));
+        allow list: if isCompanyAdmin(companyId) || (isCompanyMember(companyId) && resource.data.createdByUid == request.auth.uid);
+        allow create: if isValidId(companyId) && isValidId(complaintId) && isCompanyMember(companyId)
+          && isValidComplaint(incoming(), companyId, complaintId)
+          && incoming().createdByUid == request.auth.uid;
+        allow update: if isValidId(companyId) && isValidId(complaintId) && isCompanyAdmin(companyId)
+          && isValidComplaint(incoming(), companyId, complaintId);
+        allow delete: if isValidId(companyId) && isValidId(complaintId) && isCompanyAdmin(companyId);
+      }
+
+      // Notifications
+      match /notifications/{notificationId} {
+        allow get: if isValidId(companyId) && isValidId(notificationId) && (isSuperAdmin() || isCompanyMember(companyId));
+        allow list: if isSuperAdmin() || isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(notificationId) && isCompanyAdmin(companyId)
+          && isValidNotification(incoming(), companyId, notificationId);
+        allow update: if isValidId(companyId) && isValidId(notificationId) && isCompanyMember(companyId)
+          && isValidNotification(incoming(), companyId, notificationId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isValidId(companyId) && isValidId(notificationId) && isCompanyAdmin(companyId);
+      }
+
+      // Audit Logs (append-only, immutable)
+      match /auditLogs/{logId} {
+        allow get: if isValidId(companyId) && isValidId(logId) && isCompanyAdmin(companyId);
+        allow list: if isCompanyAdmin(companyId);
+        allow create: if isValidId(companyId) && isValidId(logId) && isCompanyMember(companyId)
+          && isValidAuditLog(incoming(), companyId, logId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

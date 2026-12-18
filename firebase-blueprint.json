@@ -1,0 +1,261 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account metadata linking Firebase UID to tenant company and role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "company_admin", "vendor", "driver", "employee"] },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "companyId", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "SaaS subscription tier with configurable resource limits.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 80 },
+        "monthlyPriceUsd": { "type": "number" },
+        "maxEmployees": { "type": "integer" },
+        "maxVehicles": { "type": "integer" },
+        "maxOffices": { "type": "integer" },
+        "maxAdmins": { "type": "integer" },
+        "maxOptimizationsPerMonth": { "type": "integer" }
+      },
+      "required": ["id", "name", "monthlyPriceUsd", "maxEmployees", "maxVehicles", "maxOffices", "maxAdmins", "maxOptimizationsPerMonth"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Multi-tenant corporate customer workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "pending", "suspended"] },
+        "planId": { "type": "string", "maxLength": 64 },
+        "city": { "type": "string", "maxLength": 100 },
+        "country": { "type": "string", "maxLength": 100 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "optimizationsUsed": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerUid", "status", "planId", "city", "country", "contactEmail", "optimizationsUsed", "createdAt", "updatedAt"]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Tenant RBAC membership record granting scoped access within a single company.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["company_admin", "vendor", "driver", "employee"] },
+        "email": { "type": "string", "maxLength": 200 },
+        "linkedRecordId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "revoked"] }
+      },
+      "required": ["uid", "companyId", "role", "email", "status"]
+    },
+    "Office": {
+      "title": "Office",
+      "description": "Company office depot with verified GPS coordinates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 100 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" }
+      },
+      "required": ["id", "companyId", "name", "address", "city", "lat", "lng"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Operating shift definition supporting midnight-crossing schedules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "startTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "endTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "reportingTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "crossesMidnight": { "type": "boolean" },
+        "pickupWindowMinutes": { "type": "integer" }
+      },
+      "required": ["id", "companyId", "name", "startTime", "endTime", "reportingTime", "crossesMidnight", "pickupWindowMinutes"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Operational employee roster entity (non-PII coordinates and shift assignment).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 140 },
+        "officeId": { "type": "string", "maxLength": 128 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "serviceType": { "type": "string", "enum": ["pickup", "drop", "both"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "city": { "type": "string", "maxLength": 100 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "geocodeStatus": { "type": "string", "enum": ["verified", "needs_review", "invalid", "pending"] }
+      },
+      "required": ["id", "companyId", "employeeCode", "name", "officeId", "shiftId", "serviceType", "status", "city", "geocodeStatus"]
+    },
+    "EmployeeAddress": {
+      "title": "EmployeeAddress",
+      "description": "PII-isolated residential address and contact record for an employee.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "mobile": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "addressLine": { "type": "string", "maxLength": 320 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 100 },
+        "pinCode": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["employeeId", "companyId", "mobile", "email", "addressLine", "city", "state", "pinCode"]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Cab fleet vendor partner assigned to a company.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "contactPerson": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "inactive"] }
+      },
+      "required": ["id", "companyId", "name", "contactPerson", "phone", "email", "status"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Fleet vehicle with capacity and availability state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "vehicleNumber": { "type": "string", "maxLength": 40 },
+        "vehicleType": { "type": "string", "maxLength": 60 },
+        "capacity": { "type": "integer" },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "assignedDriverId": { "type": "string", "maxLength": 128 },
+        "available": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "maintenance", "inactive"] }
+      },
+      "required": ["id", "companyId", "vehicleNumber", "vehicleType", "capacity", "vendorId", "available", "status"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Assigned cab driver with license verification status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "licenseStatus": { "type": "string", "enum": ["verified", "pending", "expired"] },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "available": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] }
+      },
+      "required": ["id", "companyId", "name", "phone", "licenseStatus", "vendorId", "available", "status"]
+    },
+    "Roster": {
+      "title": "Roster",
+      "description": "Generated cab roster containing routes, stop ETAs, and unassigned reason records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "officeId": { "type": "string", "maxLength": 128 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "rosterDate": { "type": "string", "maxLength": 20 },
+        "tripType": { "type": "string", "enum": ["pickup", "drop"] },
+        "status": { "type": "string", "enum": ["draft", "approved", "locked"] },
+        "routingProvider": { "type": "string", "maxLength": 80 },
+        "totalEmployees": { "type": "integer" },
+        "assignedEmployees": { "type": "integer" },
+        "totalDistanceKm": { "type": "number" }
+      },
+      "required": ["id", "companyId", "officeId", "shiftId", "rosterDate", "tripType", "status", "routingProvider", "totalEmployees", "assignedEmployees", "totalDistanceKm"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Employee address correction request or transportation issue report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["address_correction", "missed_pickup", "vehicle_issue", "route_feedback", "replacement_request"] },
+        "summary": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "companyId", "type", "summary", "status", "createdByUid"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app operational notification feed record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["roster", "fleet", "complaint", "trip", "system"] },
+        "read": { "type": "boolean" }
+      },
+      "required": ["id", "companyId", "title", "message", "category", "read"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable chronological audit trail entry for tenant mutations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 100 },
+        "target": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "actorEmail", "action", "target", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": "UserProfile", "description": "Private user account profile." },
+    "/subscriptionPlans/{planId}": { "schema": "SubscriptionPlan", "description": "SaaS tier catalog." },
+    "/companies/{companyId}": { "schema": "Company", "description": "Multi-tenant company root document." },
+    "/companies/{companyId}/members/{memberUid}": { "schema": "CompanyMember", "description": "Scoped RBAC membership documents." },
+    "/companies/{companyId}/offices/{officeId}": { "schema": "Office", "description": "Company office depots." },
+    "/companies/{companyId}/shifts/{shiftId}": { "schema": "Shift", "description": "Company shift schedules." },
+    "/companies/{companyId}/employees/{employeeId}": { "schema": "Employee", "description": "Operational employee roster entries." },
+    "/companies/{companyId}/employeeAddresses/{employeeId}": { "schema": "EmployeeAddress", "description": "PII-isolated residential addresses." },
+    "/companies/{companyId}/vendors/{vendorId}": { "schema": "Vendor", "description": "Assigned fleet vendors." },
+    "/companies/{companyId}/vehicles/{vehicleId}": { "schema": "Vehicle", "description": "Registered fleet vehicles." },
+    "/companies/{companyId}/drivers/{driverId}": { "schema": "Driver", "description": "Registered drivers." },
+    "/companies/{companyId}/rosters/{rosterId}": { "schema": "Roster", "description": "Generated cab rosters." },
+    "/companies/{companyId}/complaints/{complaintId}": { "schema": "Complaint", "description": "Transport complaints and correction requests." },
+    "/companies/{companyId}/notifications/{notificationId}": { "schema": "Notification", "description": "In-app operational notifications." },
+    "/companies/{companyId}/auditLogs/{logId}": { "schema": "AuditLog", "description": "Immutable audit trail." }
+  }
+}
