@@ -84,30 +84,132 @@ export const VendorsView: React.FC = () => {
   );
 };
 
-export const VehiclesView: React.FC = () => {
-  const { vehicles, vendors, drivers, activeCompanyId, upsertVehicle, deleteVehicle, showToast } = useApp();
-  const [vehicleNumber, setVehicleNumber] = useState('');
-  const [vehicleType, setVehicleType] = useState('Sedan (4-Seater)');
-  const [capacity, setCapacity] = useState(4);
-  const [vendorId, setVendorId] = useState('');
-  const [saving, setSaving] = useState(false);
+function getPassengerSeats(v: Vehicle): number {
+  if (v.includesDriverInCapacity) return Math.max(1, v.capacity - 1);
+  return Math.max(1, v.capacity);
+}
 
-  const add = async (e: React.FormEvent) => {
+export const VehiclesView: React.FC = () => {
+  const {
+    vehicles,
+    vendors,
+    drivers,
+    shifts,
+    rosters,
+    activeCompanyId,
+    upsertVehicle,
+    deleteVehicle,
+    showToast,
+  } = useApp();
+
+  const [typeFilter, setTypeFilter] = useState<'all' | '4' | '6' | 'other'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'maintenance' | 'inactive'>('all');
+  const [editing, setEditing] = useState<Vehicle | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Vehicle | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  // Occupied seats & assignment map across active (non-archived) rosters
+  const assignedMap = React.useMemo(() => {
+    const map = new Map<string, { routes: number; occupied: number; labels: string[] }>();
+    for (const r of rosters) {
+      for (const rt of r.routes) {
+        const cur = map.get(rt.vehicleId) || { routes: 0, occupied: 0, labels: [] };
+        cur.routes += 1;
+        cur.occupied += rt.stops.length;
+        cur.labels.push(rt.routeLabel);
+        map.set(rt.vehicleId, cur);
+      }
+    }
+    return map;
+  }, [rosters]);
+
+  const kpis = React.useMemo(() => {
+    let available = 0;
+    let assigned = 0;
+    let fourSeaters = 0;
+    let sixSeaters = 0;
+    let totalSeats = 0;
+    let occupiedSeats = 0;
+    for (const v of vehicles) {
+      const pax = getPassengerSeats(v);
+      const isAvail = v.available && v.status === 'active';
+      if (isAvail) available += 1;
+      if (assignedMap.has(v.id)) {
+        assigned += 1;
+        occupiedSeats += Math.min(pax, assignedMap.get(v.id)!.occupied);
+      }
+      if (v.capacity === 4 || v.vehicleType.includes('4')) fourSeaters += 1;
+      else if (v.capacity === 6 || v.vehicleType.includes('6')) sixSeaters += 1;
+      if (isAvail) totalSeats += pax;
+    }
+    return {
+      total: vehicles.length,
+      available,
+      assigned,
+      fourSeaters,
+      sixSeaters,
+      occupiedSeats,
+      availableSeats: Math.max(0, totalSeats - occupiedSeats),
+    };
+  }, [vehicles, assignedMap]);
+
+  const filtered = React.useMemo(() => {
+    return vehicles.filter((v) => {
+      if (statusFilter !== 'all' && v.status !== statusFilter) return false;
+      const is4 = v.capacity === 4 || v.vehicleType.includes('4');
+      const is6 = v.capacity === 6 || v.vehicleType.includes('6');
+      if (typeFilter === '4' && !is4) return false;
+      if (typeFilter === '6' && !is6) return false;
+      if (typeFilter === 'other' && (is4 || is6)) return false;
+      return true;
+    });
+  }, [vehicles, typeFilter, statusFilter]);
+
+  const startNew = (presetType: '4' | '6' = '4') => {
+    setEditing({
+      id: `veh-${Date.now()}`,
+      companyId: activeCompanyId,
+      vehicleNumber: '',
+      vehicleModel: '',
+      vehicleType: presetType === '6' ? '6-Seater Cab (SUV/MUV)' : '4-Seater Cab (Sedan)',
+      capacity: presetType === '6' ? 6 : 4,
+      includesDriverInCapacity: false,
+      vendorId: '',
+      driverName: '',
+      driverMobile: '',
+      assignedDriverId: '',
+      assignedShiftId: '',
+      available: true,
+      status: 'active',
+    });
+  };
+
+  const saveEditing = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!vehicleNumber.trim() || saving) return;
+    if (!editing || saving) return;
+    if (!editing.vehicleNumber.trim()) {
+      showToast('Vehicle registration number is required.', 'error');
+      return;
+    }
+    if (editing.capacity < 1 || editing.capacity > 60) {
+      showToast('Capacity must be between 1 and 60 seats.', 'error');
+      return;
+    }
+    if (editing.includesDriverInCapacity && editing.capacity < 2) {
+      showToast('If capacity includes driver seat, total capacity must be at least 2.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       await upsertVehicle({
-        id: `veh-${Date.now()}`,
-        companyId: activeCompanyId,
-        vehicleNumber: vehicleNumber.trim().toUpperCase(),
-        vehicleType,
-        capacity,
-        vendorId: vendorId || '',
-        available: true,
-        status: 'active',
+        ...editing,
+        vehicleNumber: editing.vehicleNumber.trim().toUpperCase(),
+        vehicleModel: editing.vehicleModel?.trim() || '',
+        driverName: editing.driverName?.trim() || '',
+        driverMobile: editing.driverMobile?.trim() || '',
       });
-      setVehicleNumber('');
+      setEditing(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save vehicle.', 'error');
     } finally {
@@ -115,86 +217,417 @@ export const VehiclesView: React.FC = () => {
     }
   };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteVehicle(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Delete failed.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const vendorMap = new Map(vendors.map((v) => [v.id, v.name]));
-  const driverMap = new Map(drivers.map((d) => [d.id, d.name]));
+  const driverMap = new Map(drivers.map((d) => [d.id, d]));
+  const shiftMap = new Map(shifts.map((s) => [s.id, s.name]));
 
   return (
-    <div className="space-y-6">
-      <form onSubmit={add} className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-5">
-        <input required value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value)} placeholder="Vehicle No (e.g. PB-65-AB-9900)" className="rounded-md border border-slate-300 px-3 py-2 font-mono text-xs" />
-        <select value={vehicleType} onChange={(e) => {
-          const val = e.target.value;
-          setVehicleType(val);
-          if (val.includes('4')) setCapacity(4);
-          else if (val.includes('6')) setCapacity(6);
-          else if (val.includes('7')) setCapacity(7);
-          else if (val.includes('12')) setCapacity(12);
-        }} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
-          <option value="Sedan (4-Seater)">Sedan (4-Seater)</option>
-          <option value="SUV (6-Seater)">SUV (6-Seater)</option>
-          <option value="MUV (7-Seater)">MUV (7-Seater)</option>
-          <option value="Tempo Traveller (12)">Tempo Traveller (12)</option>
-        </select>
-        <input type="number" min={1} max={60} value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} className="rounded-md border border-slate-300 px-3 py-2 font-mono text-xs" />
-        <select value={vendorId} onChange={(e) => setVendorId(e.target.value)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
-          <option value="">Direct / Own Fleet</option>
-          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-        </select>
-        <button type="submit" disabled={saving} className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60">
-          {saving ? 'Saving...' : 'Add Vehicle'}
+    <div className="space-y-5">
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-[11px] font-medium text-slate-500">Total Cabs</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.total}</div>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-[11px] font-medium text-slate-500">Available</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-emerald-700">{kpis.available}</div>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-[11px] font-medium text-slate-500">Assigned</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#1D4ED8]">{kpis.assigned}</div>
+        </div>
+        <button
+          onClick={() => setTypeFilter(typeFilter === '4' ? 'all' : '4')}
+          className={`rounded-lg border p-3 text-left cursor-pointer ${typeFilter === '4' ? 'border-[#1D4ED8] bg-blue-50/40' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+        >
+          <div className="text-[11px] font-medium text-slate-500">4-Seater Cabs</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.fourSeaters}</div>
         </button>
-      </form>
+        <button
+          onClick={() => setTypeFilter(typeFilter === '6' ? 'all' : '6')}
+          className={`rounded-lg border p-3 text-left cursor-pointer ${typeFilter === '6' ? 'border-[#1D4ED8] bg-blue-50/40' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+        >
+          <div className="text-[11px] font-medium text-slate-500">6-Seater Cabs</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.sixSeaters}</div>
+        </button>
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-[11px] font-medium text-slate-500">Occupied Seats</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-amber-700">{kpis.occupiedSeats}</div>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-[11px] font-medium text-slate-500">Available Seats</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-emerald-700">{kpis.availableSeats}</div>
+        </div>
+      </div>
 
+      {/* Action & Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as 'all' | '4' | '6' | 'other')}
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
+          >
+            <option value="all">All Cab Types</option>
+            <option value="4">4-Seater Cabs</option>
+            <option value="6">6-Seater Cabs</option>
+            <option value="other">Other Capacities</option>
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'maintenance' | 'inactive')}
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
+          >
+            <option value="all">All Status</option>
+            <option value="active">Active</option>
+            <option value="maintenance">Maintenance</option>
+            <option value="inactive">Disabled / Inactive</option>
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => startNew('4')}
+            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          >
+            + Add 4-Seater Cab
+          </button>
+          <button
+            onClick={() => startNew('6')}
+            className="rounded-md bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+          >
+            + Add 6-Seater Cab
+          </button>
+        </div>
+      </div>
+
+      {/* Fleet Table */}
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
             <tr>
-              <th className="px-4 py-3 font-medium">Vehicle</th>
+              <th className="px-4 py-3 font-medium">Vehicle / Model</th>
               <th className="py-3 pr-4 font-medium">Type</th>
-              <th className="py-3 pr-4 text-right font-medium">Seats</th>
-              <th className="py-3 pr-4 font-medium">Vendor</th>
+              <th className="py-3 pr-4 text-right font-medium">Passenger Seats</th>
               <th className="py-3 pr-4 font-medium">Driver</th>
-              <th className="py-3 pr-4 font-medium">Available</th>
+              <th className="py-3 pr-4 font-medium">Shift / Vendor</th>
+              <th className="py-3 pr-4 font-medium">Status</th>
               <th className="px-4 py-3 text-right font-medium">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {vehicles.map((v: Vehicle) => (
-              <tr key={v.id}>
-                <td className="px-4 py-3 font-mono font-semibold text-[#0B1F3A]">{v.vehicleNumber}</td>
-                <td className="py-3 pr-4 text-slate-700">{v.vehicleType}</td>
-                <td className="py-3 pr-4 text-right font-mono tabular-nums text-slate-700">{v.capacity}</td>
-                <td className="py-3 pr-4 text-slate-700">{v.vendorId ? vendorMap.get(v.vendorId) || 'Direct' : 'Direct'}</td>
-                <td className="py-3 pr-4 text-slate-700">{v.assignedDriverId ? driverMap.get(v.assignedDriverId) || '-' : 'Unassigned'}</td>
-                <td className="py-3 pr-4">
-                  <button
-                    onClick={() => upsertVehicle({ ...v, available: !v.available }).catch((err) => showToast(err instanceof Error ? err.message : 'Update failed.', 'error'))}
-                    className={`rounded border px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                      v.available
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                        : 'border-red-300 bg-red-50 text-red-700'
-                    }`}
-                  >
-                    {v.available ? 'Available' : 'Unavailable'}
-                  </button>
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <button onClick={() => deleteVehicle(v.id).catch((err) => showToast(err instanceof Error ? err.message : 'Delete failed.', 'error'))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {vehicles.length === 0 && (
+            {filtered.map((v: Vehicle) => {
+              const pax = getPassengerSeats(v);
+              const linked = v.assignedDriverId ? driverMap.get(v.assignedDriverId) : undefined;
+              const dName = linked?.name || v.driverName || 'Unassigned';
+              const dPhone = linked?.phone || v.driverMobile || '';
+              const assignment = assignedMap.get(v.id);
+              const isBlocked = !v.available || v.status !== 'active';
+              return (
+                <tr key={v.id} className={isBlocked ? 'bg-slate-50/70' : ''}>
+                  <td className="px-4 py-3">
+                    <div className="font-mono font-semibold text-[#0B1F3A]">{v.vehicleNumber}</div>
+                    {v.vehicleModel && <div className="text-[11px] text-slate-500">{v.vehicleModel}</div>}
+                  </td>
+                  <td className="py-3 pr-4 text-slate-700">{v.vehicleType}</td>
+                  <td className="py-3 pr-4 text-right">
+                    <div className="font-mono font-semibold tabular-nums text-[#0B1F3A]">{pax} pax</div>
+                    <div className="text-[10px] text-slate-500">
+                      {v.includesDriverInCapacity ? `(${v.capacity} incl. driver)` : 'excl. driver'}
+                    </div>
+                  </td>
+                  <td className="py-3 pr-4 text-slate-700">
+                    <div>{dName}</div>
+                    {dPhone && <div className="font-mono text-[11px] text-slate-500">{dPhone}</div>}
+                  </td>
+                  <td className="py-3 pr-4 text-slate-700">
+                    <div>{v.assignedShiftId ? shiftMap.get(v.assignedShiftId) || 'All Shifts' : 'All Shifts'}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {v.vendorId ? vendorMap.get(v.vendorId) || 'Direct' : 'Direct'}
+                      {assignment ? ` · Assigned (${assignment.labels.join(', ')})` : ''}
+                    </div>
+                  </td>
+                  <td className="py-3 pr-4">
+                    <button
+                      onClick={() => {
+                        const nextAvail = !(v.available && v.status === 'active');
+                        upsertVehicle({
+                          ...v,
+                          available: nextAvail,
+                          status: nextAvail ? 'active' : v.status === 'maintenance' ? 'maintenance' : 'inactive',
+                        }).catch((err) => showToast(err instanceof Error ? err.message : 'Update failed.', 'error'));
+                      }}
+                      className={`rounded border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                        !isBlocked
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : v.status === 'maintenance'
+                          ? 'border-amber-300 bg-amber-50 text-amber-800'
+                          : 'border-red-300 bg-red-50 text-red-700'
+                      }`}
+                    >
+                      {!isBlocked ? 'Available' : v.status === 'maintenance' ? 'Maintenance' : 'Disabled'}
+                    </button>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        onClick={() => setEditing({ ...v })}
+                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => setDeleteTarget(v)}
+                        aria-label={`Delete ${v.vehicleNumber}`}
+                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {filtered.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                  No vehicles added yet. Add at least one available vehicle to generate cab routes.
+                  {vehicles.length === 0
+                    ? 'No cabs added yet. Add 4-seater or 6-seater cabs above to enable automatic route optimization.'
+                    : 'No cabs match the selected filter.'}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {/* Add / Edit Cab Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+          <div className="w-full max-w-xl rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-[#0B1F3A]">
+              {vehicles.some((x) => x.id === editing.id) ? 'Edit Cab / Vehicle' : 'Add Cab / Vehicle'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Clearly distinguish passenger seats from the driver seat so route optimization never overbooks a vehicle.
+            </p>
+            <form onSubmit={(e) => void saveEditing(e)} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700">Registration Number *</label>
+                  <input
+                    required
+                    value={editing.vehicleNumber}
+                    onChange={(e) => setEditing({ ...editing, vehicleNumber: e.target.value })}
+                    placeholder="PB-65-AB-9900"
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700">Cab Model</label>
+                  <input
+                    value={editing.vehicleModel || ''}
+                    onChange={(e) => setEditing({ ...editing, vehicleModel: e.target.value })}
+                    placeholder="Dzire, Ertiga, Innova..."
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700">Vehicle Type</label>
+                  <select
+                    value={editing.vehicleType}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      let nextCap = editing.capacity;
+                      if (val.includes('4')) nextCap = 4;
+                      else if (val.includes('6')) nextCap = 6;
+                      else if (val.includes('7')) nextCap = 7;
+                      else if (val.includes('12')) nextCap = 12;
+                      setEditing({ ...editing, vehicleType: val, capacity: nextCap });
+                    }}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                  >
+                    <option value="4-Seater Cab (Sedan)">4-Seater Cab (Sedan)</option>
+                    <option value="6-Seater Cab (SUV/MUV)">6-Seater Cab (SUV/MUV)</option>
+                    <option value="MUV (7-Seater)">MUV (7-Seater)</option>
+                    <option value="Tempo Traveller (12)">Tempo Traveller (12)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700">Seat Count</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={editing.capacity}
+                    onChange={(e) => setEditing({ ...editing, capacity: Number(e.target.value) })}
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.includesDriverInCapacity)}
+                  onChange={(e) => setEditing({ ...editing, includesDriverInCapacity: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold text-[#0B1F3A]">Seat count includes the driver seat.</span>{' '}
+                  <span className="text-slate-600">
+                    Effective passenger capacity for routing:{' '}
+                    <span className="font-mono font-bold text-[#1D4ED8]">{getPassengerSeats(editing)} employees</span>.
+                  </span>
+                </span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700">Driver Name (inline)</label>
+                  <input
+                    value={editing.driverName || ''}
+                    onChange={(e) => setEditing({ ...editing, driverName: e.target.value })}
+                    placeholder="Optional if linked below"
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700">Driver Mobile</label>
+                  <input
+                    value={editing.driverMobile || ''}
+                    onChange={(e) => setEditing({ ...editing, driverMobile: e.target.value })}
+                    placeholder="+91 ..."
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700">Link Existing Driver</label>
+                  <select
+                    value={editing.assignedDriverId || ''}
+                    onChange={(e) => setEditing({ ...editing, assignedDriverId: e.target.value || '' })}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                  >
+                    <option value="">None (use inline details)</option>
+                    {drivers.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name} ({d.phone})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700">Assigned Shift</label>
+                  <select
+                    value={editing.assignedShiftId || ''}
+                    onChange={(e) => setEditing({ ...editing, assignedShiftId: e.target.value || '' })}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                  >
+                    <option value="">All Shifts</option>
+                    {shifts.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700">Vendor</label>
+                  <select
+                    value={editing.vendorId || ''}
+                    onChange={(e) => setEditing({ ...editing, vendorId: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                  >
+                    <option value="">Direct / Own Fleet</option>
+                    {vendors.map((vnd) => (
+                      <option key={vnd.id} value={vnd.id}>{vnd.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700">Operational Status</label>
+                  <select
+                    value={editing.status}
+                    onChange={(e) => {
+                      const st = e.target.value as Vehicle['status'];
+                      setEditing({ ...editing, status: st, available: st === 'active' });
+                    }}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                  >
+                    <option value="active">Active (Available for Routing)</option>
+                    <option value="maintenance">Maintenance (Blocked)</option>
+                    <option value="inactive">Disabled / Inactive (Blocked)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditing(null)}
+                  className="rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-md bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
+                >
+                  {saving ? 'Saving...' : 'Save Cab'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-[#0B1F3A]">Delete Cab?</h3>
+            <p className="mt-2 text-xs text-slate-600">
+              Remove <span className="font-mono font-semibold text-[#0B1F3A]">{deleteTarget.vehicleNumber}</span> ({deleteTarget.vehicleType}) from your fleet? To temporarily exclude a cab from routing, set its status to Maintenance or Disabled instead.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void confirmDelete()}
+                disabled={deleting}
+                className="rounded-md bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer disabled:opacity-60"
+              >
+                {deleting ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

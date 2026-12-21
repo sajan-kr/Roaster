@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Download, Lock, RefreshCw } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
+import { apiFetch } from '../../lib/apiClient.ts';
 import {
   buildRosterExportRows,
   exportRowsToCsv,
@@ -57,7 +58,7 @@ export const RosterView: React.FC = () => {
           ? [...rt.stops.map((s) => ({ lat: s.lat, lng: s.lng })), { lat: office.lat, lng: office.lng }]
           : [{ lat: office.lat, lng: office.lng }, ...rt.stops.map((s) => ({ lat: s.lat, lng: s.lng }))];
 
-      const res = await fetch('/api/routing/route', {
+      const res = await apiFetch('/api/routing/route', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ waypoints }),

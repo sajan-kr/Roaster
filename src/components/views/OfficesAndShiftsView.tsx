@@ -1,36 +1,73 @@
 import React, { useState } from 'react';
-import { MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, XCircle, MapPin, Pencil, Plus, Trash2, Loader2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
+import { apiFetch } from '../../lib/apiClient.ts';
 import { detectCrossesMidnight } from '../../lib/optimizer.ts';
 import { formatTime12Hour } from '../../lib/i18n.ts';
 import type { Office, Shift } from '../../lib/types.ts';
 import { RouteMap } from '../RouteMap.tsx';
-import { AddressAutocomplete } from '../AddressAutocomplete.tsx';
+import { AddressAutocomplete, type AddressSuggestion } from '../AddressAutocomplete.tsx';
 
 const emptyOffice = (companyId: string): Office => ({
   id: '',
   companyId,
   name: '',
   address: '',
-  city: 'Mohali',
-  state: 'Punjab',
+  buildingName: '',
+  unitFloorTower: '',
+  sectorLocality: '',
+  district: '',
+  city: '',
+  state: '',
   country: 'India',
   pinCode: '',
+  pinCodeStatus: 'missing',
   lat: 30.675883,
   lng: 76.740344,
+  verificationStatus: 'needs_review',
 });
+
+const OfficeStatusBadge: React.FC<{ office: Pick<Office, 'verificationStatus' | 'pinCodeStatus'> }> = ({ office }) => {
+  const st = office.verificationStatus || 'needs_review';
+  if (st === 'verified') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+        <CheckCircle2 className="h-3 w-3" /> Verified
+      </span>
+    );
+  }
+  if (st === 'failed') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">
+        <XCircle className="h-3 w-3" /> Verification Failed
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+      <AlertTriangle className="h-3 w-3" /> Needs Review
+    </span>
+  );
+};
 
 export const OfficesView: React.FC = () => {
   const { offices, activeCompanyId, upsertOffice, deleteOffice, showToast } = useApp();
   const [form, setForm] = useState<Office>(() => emptyOffice(activeCompanyId));
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [geocoding, setGeocoding] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [reverseLoading, setReverseLoading] = useState(false);
+  const [candidates, setCandidates] = useState<AddressSuggestion[]>([]);
+  const [pinCandidates, setPinCandidates] = useState<{ pinCode: string; postOffice: string; district: string; state: string }[]>([]);
+  const [pinMessage, setPinMessage] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const openAdd = () => {
     setForm(emptyOffice(activeCompanyId));
+    setCandidates([]);
+    setPinCandidates([]);
+    setPinMessage('');
     setFormError(null);
     setShowForm(true);
   };
@@ -42,31 +79,127 @@ export const OfficesView: React.FC = () => {
       state: office.state || '',
       pinCode: office.pinCode || '',
     });
+    setCandidates([]);
+    setPinCandidates([]);
+    setPinMessage('');
     setFormError(null);
     setShowForm(true);
   };
 
-  const geocodeOffice = async () => {
+  const applyCandidate = (s: AddressSuggestion) => {
+    setForm((prev) => ({
+      ...prev,
+      address: prev.address.trim() || s.addressLine || s.displayName,
+      buildingName: s.buildingName || prev.buildingName || '',
+      unitFloorTower: s.unitFloorTower || prev.unitFloorTower || '',
+      sectorLocality: s.sectorLocality || prev.sectorLocality || '',
+      district: s.district || prev.district || '',
+      city: s.city || prev.city,
+      state: s.state || prev.state,
+      country: s.country || prev.country || 'India',
+      pinCode: s.pinCode || '',
+      pinCodeStatus: s.pinCodeStatus || (s.pinCode ? 'verified' : 'verification_required'),
+      lat: s.lat,
+      lng: s.lng,
+      verificationStatus: s.verificationStatus || 'needs_review',
+      verificationProvider: s.provider,
+      verifiedDisplayName: s.displayName,
+      verifiedAt: new Date().toISOString(),
+    }));
+    setPinCandidates(s.pinCodeCandidates || []);
+    setPinMessage(s.pinCodeMessage || '');
+  };
+
+  const verifyOfficeLocation = async () => {
     const q = [form.address, form.city, form.state, form.pinCode, form.country].filter(Boolean).join(', ').trim();
-    if (q.length < 4) return;
-    setGeocoding(true);
+    if (q.length < 4) {
+      setFormError('Enter the full office address before verifying location.');
+      return;
+    }
+    setVerifying(true);
+    setFormError(null);
+    setCandidates([]);
     try {
-      const res = await fetch('/api/geocode', {
+      const res = await apiFetch('/api/geocode/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q }),
+        body: JSON.stringify({
+          query: q,
+          expectedCity: form.city || undefined,
+          expectedState: form.state || undefined,
+          expectedPinCode: form.pinCode || undefined,
+        }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        showToast(data.error || 'Could not geocode office address.', 'error');
+      if (!res.ok || !data.primary) {
+        setForm((prev) => ({ ...prev, verificationStatus: 'failed' }));
+        setFormError(data.error || 'Could not verify this office address.');
+        showToast(data.error || 'Office verification failed.', 'error');
         return;
       }
-      setForm((prev) => ({ ...prev, lat: data.lat, lng: data.lng }));
-      showToast(`Office pin updated via ${data.provider}.`);
+      const list: AddressSuggestion[] = Array.isArray(data.candidates) ? data.candidates : [data.primary];
+      setCandidates(list);
+      const primary = data.primary as AddressSuggestion;
+      applyCandidate(primary);
+      // Keep admin's full pasted address intact (do not overwrite Unit/Floor/Tower)
+      setForm((prev) => ({
+        ...prev,
+        address: prev.address.trim() || primary.displayName,
+        buildingName: data.parsed?.buildingName || primary.buildingName || prev.buildingName || '',
+        unitFloorTower: data.parsed?.unitFloorTower || primary.unitFloorTower || prev.unitFloorTower || '',
+        sectorLocality: data.parsed?.sectorLocality || primary.sectorLocality || prev.sectorLocality || '',
+      }));
+      showToast(
+        primary.verificationStatus === 'verified'
+          ? `Office verified via ${primary.provider}${primary.pinCode ? ` (PIN ${primary.pinCode})` : ''}.`
+          : 'Address matched — review PIN code or pin exact entrance on the map.'
+      );
     } catch {
-      showToast('Network error geocoding office.', 'error');
+      setFormError('Network error verifying office address. Check API server connection.');
+      showToast('Network error verifying office.', 'error');
     } finally {
-      setGeocoding(false);
+      setVerifying(false);
+    }
+  };
+
+  const handleMapPinPick = async (coords: { lat: number; lng: number }) => {
+    setForm((prev) => ({
+      ...prev,
+      lat: coords.lat,
+      lng: coords.lng,
+      verificationStatus: 'verified',
+      verificationProvider: 'manual_map_pin',
+      verifiedAt: new Date().toISOString(),
+    }));
+    setReverseLoading(true);
+    try {
+      const res = await apiFetch('/api/geocode/reverse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(coords),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const match = data.match as AddressSuggestion | undefined;
+        if (match) {
+          setForm((prev) => ({
+            ...prev,
+            city: prev.city || match.city,
+            state: prev.state || match.state,
+            district: prev.district || match.district,
+            sectorLocality: prev.sectorLocality || match.sectorLocality,
+            pinCode: prev.pinCode || match.pinCode,
+            pinCodeStatus: prev.pinCode ? prev.pinCodeStatus : match.pinCodeStatus,
+            verifiedDisplayName: match.displayName,
+          }));
+          setPinMessage(match.pinCodeMessage || '');
+          setPinCandidates(match.pinCodeCandidates || []);
+        }
+      }
+    } catch {
+      // keep manual coordinates even if reverse lookup fails
+    } finally {
+      setReverseLoading(false);
     }
   };
 
@@ -74,7 +207,7 @@ export const OfficesView: React.FC = () => {
     e.preventDefault();
     if (saving) return;
     if (!form.name.trim() || !form.address.trim() || !form.city.trim()) {
-      setFormError('Office name, full address, and city are required.');
+      setFormError('Office name, full physical address, and city are required.');
       return;
     }
     setSaving(true);
@@ -86,6 +219,10 @@ export const OfficesView: React.FC = () => {
         companyId: activeCompanyId,
         name: form.name.trim(),
         address: form.address.trim(),
+        buildingName: form.buildingName?.trim() || '',
+        unitFloorTower: form.unitFloorTower?.trim() || '',
+        sectorLocality: form.sectorLocality?.trim() || '',
+        district: form.district?.trim() || '',
         city: form.city.trim(),
         state: form.state?.trim() || '',
         country: form.country?.trim() || 'India',
@@ -118,11 +255,11 @@ export const OfficesView: React.FC = () => {
       {showForm && (
         <form onSubmit={handleSave} className="grid grid-cols-1 gap-6 rounded-lg border border-slate-200 bg-white p-6 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-[#0B1F3A]">
                 {form.id ? 'Edit Office Location' : 'Add New Office Location'}
               </h3>
-              <span className="text-[11px] text-slate-500">Type to search real addresses</span>
+              <OfficeStatusBadge office={form} />
             </div>
 
             {formError && (
@@ -131,36 +268,61 @@ export const OfficesView: React.FC = () => {
               </div>
             )}
 
-            <input
-              required
-              placeholder="Office Campus Name (e.g. Mohali HQ)"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
-            />
             <div>
               <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                Office Address (Autocomplete)
+                Office Name (separate from physical address)
+              </label>
+              <input
+                required
+                placeholder="e.g. Canary Yellow Logistics – Mohali Office"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                Full Physical Address (Autocomplete &amp; Auto-PIN)
               </label>
               <AddressAutocomplete
                 value={form.address}
+                expectedCity={form.city}
+                expectedState={form.state}
                 onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
-                onSelect={(s) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    address: s.addressLine || s.displayName,
-                    city: s.city || prev.city,
-                    state: s.state || prev.state,
-                    country: s.country || prev.country || 'India',
-                    pinCode: s.pinCode || prev.pinCode,
-                    lat: s.lat,
-                    lng: s.lng,
-                  }))
-                }
-                placeholder="Search building, sector, road, city..."
+                onSelect={(s) => applyCandidate(s)}
+                placeholder="Unit, floor, tower, building, sector, city, state, India..."
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <input
+                placeholder="Unit / Floor / Tower"
+                value={form.unitFloorTower || ''}
+                onChange={(e) => setForm({ ...form, unitFloorTower: e.target.value })}
+                className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+              />
+              <input
+                placeholder="Building / Complex"
+                value={form.buildingName || ''}
+                onChange={(e) => setForm({ ...form, buildingName: e.target.value })}
+                className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+              />
+              <input
+                placeholder="Sector / Locality"
+                value={form.sectorLocality || ''}
+                onChange={(e) => setForm({ ...form, sectorLocality: e.target.value })}
+                className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+              />
+              <input
+                placeholder="District"
+                value={form.district || ''}
+                onChange={(e) => setForm({ ...form, district: e.target.value })}
+                className="rounded-md border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <input
                 required
                 placeholder="City"
@@ -174,8 +336,6 @@ export const OfficesView: React.FC = () => {
                 onChange={(e) => setForm({ ...form, state: e.target.value })}
                 className="rounded-md border border-slate-300 px-3 py-2 text-xs"
               />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
               <input
                 placeholder="Country"
                 value={form.country || 'India'}
@@ -183,12 +343,61 @@ export const OfficesView: React.FC = () => {
                 className="rounded-md border border-slate-300 px-3 py-2 text-xs"
               />
               <input
-                placeholder="PIN Code"
+                placeholder="6-digit PIN"
                 value={form.pinCode || ''}
-                onChange={(e) => setForm({ ...form, pinCode: e.target.value })}
+                onChange={(e) => setForm({ ...form, pinCode: e.target.value, pinCodeStatus: e.target.value.length === 6 ? 'verified' : 'verification_required' })}
                 className="rounded-md border border-slate-300 px-3 py-2 font-mono text-xs"
               />
             </div>
+
+            {pinMessage && (
+              <div className={`rounded-md border px-3 py-1.5 text-[11px] ${form.pinCodeStatus === 'verified' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+                {pinMessage}
+              </div>
+            )}
+
+            {pinCandidates.length > 1 && form.pinCodeStatus !== 'verified' && (
+              <div className="space-y-1">
+                <div className="text-[11px] font-medium text-slate-600">Select matching India Post PIN code:</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {pinCandidates.map((pc) => (
+                    <button
+                      key={`${pc.pinCode}-${pc.postOffice}`}
+                      type="button"
+                      onClick={() => {
+                        setForm((prev) => ({ ...prev, pinCode: pc.pinCode, pinCodeStatus: 'verified' }));
+                        setPinMessage(`Selected India Post PO: ${pc.postOffice} (${pc.pinCode})`);
+                      }}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] hover:border-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                    >
+                      <span className="font-mono font-semibold">{pc.pinCode}</span> · {pc.postOffice}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {candidates.length > 1 && (
+              <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2.5">
+                <div className="text-[11px] font-semibold text-[#0B1F3A]">Multiple matches found — confirm the right building:</div>
+                <div className="max-h-36 space-y-1 overflow-y-auto">
+                  {candidates.map((c, idx) => (
+                    <button
+                      key={`${c.lat}-${c.lng}-${idx}`}
+                      type="button"
+                      onClick={() => applyCandidate(c)}
+                      className="flex w-full items-start justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] hover:border-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                    >
+                      <span className="truncate font-medium text-[#0B1F3A]">{c.displayName}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                        {c.lat.toFixed(4)}, {c.lng.toFixed(4)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <label className="text-[11px] text-slate-500">Latitude</label>
@@ -212,14 +421,15 @@ export const OfficesView: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={geocodeOffice}
-                disabled={geocoding}
-                className="inline-flex items-center gap-1 rounded-md bg-[#F59E0B] px-3 py-2 text-xs font-bold text-[#0B1F3A] cursor-pointer disabled:opacity-60"
+                onClick={() => void verifyOfficeLocation()}
+                disabled={verifying}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer disabled:opacity-60"
               >
-                <MapPin className="h-3.5 w-3.5" />
-                {geocoding ? 'Locating...' : 'Geocode'}
+                {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+                {verifying ? 'Verifying...' : 'Verify Location'}
               </button>
             </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -241,15 +451,22 @@ export const OfficesView: React.FC = () => {
             </div>
           </div>
           <div className="lg:col-span-6">
-            <div className="mb-1.5 text-[11px] font-medium text-slate-600">
-              Click anywhere on the map to adjust the exact office pickup/drop pin
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-600">
+              <span>Click anywhere on the map to adjust the exact office pickup/drop pin</span>
+              {reverseLoading && <span className="text-[#1D4ED8]">Reading pin address...</span>}
             </div>
             <RouteMap
               pickMode
-              heightClass="h-[290px]"
+              heightClass="h-[340px]"
               pickedCoords={{ lat: form.lat, lng: form.lng }}
-              onPickLocation={(c) => setForm((prev) => ({ ...prev, lat: c.lat, lng: c.lng }))}
+              onPickLocation={(c) => void handleMapPinPick(c)}
             />
+            {form.verifiedDisplayName && (
+              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                <span className="font-semibold text-[#0B1F3A]">Matched:</span> {form.verifiedDisplayName}
+                {form.verificationProvider && <span className="ml-2 font-mono text-[10px] text-slate-400">({form.verificationProvider})</span>}
+              </div>
+            )}
           </div>
         </form>
       )}
@@ -259,11 +476,19 @@ export const OfficesView: React.FC = () => {
           <div key={o.id} className="rounded-lg border border-slate-200 bg-white p-5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-[#0B1F3A]">{o.name}</h3>
-                <p className="mt-1 text-xs text-slate-600 leading-relaxed">{o.address}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-[#0B1F3A]">{o.name}</h3>
+                  <OfficeStatusBadge office={o} />
+                </div>
+                <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{o.address}</p>
+                {(o.buildingName || o.unitFloorTower || o.sectorLocality) && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {[o.unitFloorTower, o.buildingName, o.sectorLocality, o.district].filter(Boolean).join(' · ')}
+                  </p>
+                )}
                 <p className="mt-2 font-mono text-[11px] tabular-nums text-slate-500">
                   {[o.city, o.state, o.country].filter(Boolean).join(', ')}
-                  {o.pinCode ? ` - ${o.pinCode}` : ''} · {o.lat.toFixed(5)}, {o.lng.toFixed(5)}
+                  {o.pinCode ? ` - ${o.pinCode}` : ' · PIN verification required'} · {o.lat.toFixed(6)}, {o.lng.toFixed(6)}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -402,7 +627,8 @@ export const ShiftsView: React.FC = () => {
           />
           <button
             type="submit"
-            className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+            disabled={saving}
+            className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
           >
             Add Shift
           </button>

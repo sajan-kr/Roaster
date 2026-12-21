@@ -1,4 +1,5 @@
 import type {
+  CabCategoryName,
   CabRoute,
   Driver,
   Employee,
@@ -12,6 +13,55 @@ import type {
   Vehicle,
   Vendor,
 } from './types.ts';
+import { classifyUnroutableReason } from './locationStatus.ts';
+
+export interface CabTypeSpec {
+  id: 'sedan' | 'suv' | 'tempo';
+  label: CabCategoryName;
+  passengerSeats: number; // Always excluding driver
+  description: string;
+}
+
+export const CAB_TYPES: CabTypeSpec[] = [
+  { id: 'sedan', label: 'Sedan', passengerSeats: 4, description: '4 passengers (excluding driver)' },
+  { id: 'suv', label: 'SUV', passengerSeats: 6, description: '6 passengers (excluding driver)' },
+  { id: 'tempo', label: 'Tempo Traveller', passengerSeats: 12, description: '12 passengers (excluding driver)' },
+];
+
+export function recommendCabType(passengerCount: number): CabTypeSpec {
+  if (passengerCount <= 4) return CAB_TYPES[0]; // Sedan (4 pax)
+  if (passengerCount <= 6) return CAB_TYPES[1]; // SUV (6 pax)
+  return CAB_TYPES[2]; // Tempo Traveller (12 pax)
+}
+
+export function getVehiclePassengerCapacity(v: Vehicle): number {
+  return v.includesDriverInCapacity ? Math.max(1, v.capacity - 1) : Math.max(1, v.capacity);
+}
+
+export function deriveRouteDisplayName(stops: RouteStop[], routeNumber: number): string {
+  if (stops.length === 0) return `Route ${routeNumber}`;
+  const cityCounts = new Map<string, number>();
+  const locCounts = new Map<string, number>();
+  for (const s of stops) {
+    const c = (s.city || '').trim();
+    if (c) cityCounts.set(c, (cityCounts.get(c) || 0) + 1);
+    // Extract concise locality/sector label if present (avoid huge street addresses)
+    const secMatch = (s.locality || '').match(/\b(?:sector|phase)\s*[-]?\s*\d{1,3}[a-z]?\b/i);
+    const shortLoc = secMatch
+      ? secMatch[0].replace(/\s+/g, ' ').replace(/\bsector\b/i, 'Sector')
+      : (s.locality || '').split(',')[0].trim();
+    if (shortLoc && shortLoc.length >= 3 && shortLoc.length <= 28 && shortLoc.toLowerCase() !== c.toLowerCase()) {
+      locCounts.set(shortLoc, (locCounts.get(shortLoc) || 0) + 1);
+    }
+  }
+  const topCity = Array.from(cityCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  const topLocs = Array.from(locCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([l]) => l);
+  const parts = [topCity, topLocs.join(', ')].filter(Boolean);
+  return parts.length > 0 ? `Route ${routeNumber} — ${parts.join(' · ')}` : `Route ${routeNumber}`;
+}
 
 export const ROUTE_COLORS = [
   '#0B1F3A', // Deep Navy
@@ -111,6 +161,7 @@ export interface OptimizeInput {
   weights: OptimizationWeights;
   matrix: MatrixResult;
   validEmployees: Employee[]; // exact order corresponding to matrix indices 1..N (0 is office)
+  preferredMaxGroupSize?: number; // 4, 6, or 12 when generating routes without fleet vehicles
 }
 
 interface InternalCluster {
@@ -250,20 +301,25 @@ function runSinglePlan(
 
   for (const emp of employees) {
     if (!validIdSet.has(emp.id)) {
+      const info = classifyUnroutableReason(emp);
       unassigned.push({
         employeeId: emp.id,
         employeeCode: emp.employeeCode,
         employeeName: emp.name,
         city: emp.city,
-        reasonCode: 'invalid_coordinates',
-        reasonMessage: 'Missing or unverified GPS coordinates. Geocode or pin location on map.',
+        reasonCode: info.reasonCode,
+        reasonMessage: `${info.label}: ${info.reasonMessage}`,
       });
     }
   }
 
+  const getPassengerCapacity = (v: Vehicle): number =>
+    v.includesDriverInCapacity ? Math.max(1, v.capacity - 1) : Math.max(1, v.capacity);
+
   const availableVehicles = vehicles
     .filter((v) => v.available && v.status === 'active')
-    .sort((a, b) => b.capacity - a.capacity);
+    .filter((v) => !v.assignedShiftId || v.assignedShiftId === shift.id)
+    .sort((a, b) => getPassengerCapacity(b) - getPassengerCapacity(a));
 
   const driverById = new Map(drivers.map((d) => [d.id, d]));
   const availableDrivers = drivers.filter((d) => d.available && d.status === 'active');
@@ -277,6 +333,18 @@ function runSinglePlan(
         usedDriverIds.add(assigned.id);
         return assigned;
       }
+    }
+    if (v.driverName && v.driverName.trim()) {
+      return {
+        id: `veh-drv-${v.id}`,
+        companyId: v.companyId,
+        name: v.driverName.trim(),
+        phone: (v.driverMobile || '').trim() || 'Pending',
+        licenseStatus: 'verified',
+        vendorId: v.vendorId,
+        available: true,
+        status: 'active',
+      };
     }
     const vendorDriver = availableDrivers.find(
       (d) => d.vendorId === v.vendorId && !usedDriverIds.has(d.id)
@@ -368,7 +436,8 @@ function runSinglePlan(
 
     for (let c = 0; c < clusters.length; c++) {
       const cluster = clusters[c];
-      if (cluster.indices.length >= cluster.vehicle.capacity) continue;
+      const maxSeats = getPassengerCapacity(cluster.vehicle);
+      if (cluster.indices.length >= maxSeats) continue;
       sawCapacityFull = false;
 
       const baseMetrics = evaluateRouteMetrics(
@@ -404,7 +473,7 @@ function runSinglePlan(
         }
 
         const utilPenalty =
-          wBal * ((cluster.indices.length + 1) / Math.max(1, cluster.vehicle.capacity)) * 6;
+          wBal * ((cluster.indices.length + 1) / Math.max(1, maxSeats)) * 6;
         const emptyCabPenalty = cluster.indices.length === 0 ? 12 : 0;
         const marginalScore = objCost(m) - baseCost + utilPenalty + emptyCabPenalty;
 
@@ -417,8 +486,20 @@ function runSinglePlan(
     }
 
     if (bestClusterIdx >= 0) {
-      clusters[bestClusterIdx].indices = bestOrder;
-    } else if (clusters.length === 0 || sawCapacityFull) {
+      // Guard: ensure no employee index is ever inserted twice
+      if (!clusters.some((cl) => cl.indices.includes(item.matrixIdx))) {
+        clusters[bestClusterIdx].indices = bestOrder;
+      }
+    } else if (clusters.length === 0) {
+      unassigned.push({
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        employeeName: emp.name,
+        city: emp.city,
+        reasonCode: 'no_available_vehicle',
+        reasonMessage: 'No active available vehicle assigned to this shift.',
+      });
+    } else if (sawCapacityFull) {
       unassigned.push({
         employeeId: emp.id,
         employeeCode: emp.employeeCode,
@@ -547,21 +628,27 @@ function runSinglePlan(
       }
 
       const arrival = addMinutesToDateAndTime(rosterDate, targetOfficeArrivalMin, 0);
-      const util = Math.round((stops.length / Math.max(1, c.vehicle.capacity)) * 100);
+      const maxPassengerSeats = getPassengerCapacity(c.vehicle);
+      const util = Math.round((stops.length / Math.max(1, maxPassengerSeats)) * 100);
       sumUtil += util;
       totalDistanceKm += metrics.totalDist;
       totalDurationMin += metrics.totalDur;
       if (metrics.maxRideMin > maxEmployeeRideMin) maxEmployeeRideMin = metrics.maxRideMin;
 
       const vendor = vendorById.get(c.vehicle.vendorId);
+      const rec = recommendCabType(stops.length);
       return {
         id: `${planId}-cab-${idx + 1}`,
-        routeLabel: `CAB-${String(idx + 1).padStart(2, '0')}`,
+        routeLabel: `ROUTE-${String(idx + 1).padStart(2, '0')}`,
+        routeName: deriveRouteDisplayName(stops, idx + 1),
         color: ROUTE_COLORS[idx % ROUTE_COLORS.length],
         vehicleId: c.vehicle.id,
         vehicleNumber: c.vehicle.vehicleNumber,
         vehicleType: c.vehicle.vehicleType,
-        capacity: c.vehicle.capacity,
+        capacity: maxPassengerSeats,
+        recommendedCabType: rec.label,
+        recommendedCabCapacity: rec.passengerSeats,
+        cabAssignmentMode: 'fleet_vehicle',
         vendorId: c.vehicle.vendorId,
         vendorName: vendor?.name || 'Assigned Vendor',
         driverId: c.driver.id,
@@ -619,21 +706,27 @@ function runSinglePlan(
       }
 
       const departure = addMinutesToDateAndTime(rosterDate, dropStartMin, 0);
-      const util = Math.round((stops.length / Math.max(1, c.vehicle.capacity)) * 100);
+      const maxPassengerSeats = getPassengerCapacity(c.vehicle);
+      const util = Math.round((stops.length / Math.max(1, maxPassengerSeats)) * 100);
       sumUtil += util;
       totalDistanceKm += metrics.totalDist;
       totalDurationMin += metrics.totalDur;
       if (metrics.maxRideMin > maxEmployeeRideMin) maxEmployeeRideMin = metrics.maxRideMin;
 
       const vendor = vendorById.get(c.vehicle.vendorId);
+      const rec = recommendCabType(stops.length);
       return {
         id: `${planId}-cab-${idx + 1}`,
-        routeLabel: `CAB-${String(idx + 1).padStart(2, '0')}`,
+        routeLabel: `ROUTE-${String(idx + 1).padStart(2, '0')}`,
+        routeName: deriveRouteDisplayName(stops, idx + 1),
         color: ROUTE_COLORS[idx % ROUTE_COLORS.length],
         vehicleId: c.vehicle.id,
         vehicleNumber: c.vehicle.vehicleNumber,
         vehicleType: c.vehicle.vehicleType,
-        capacity: c.vehicle.capacity,
+        capacity: maxPassengerSeats,
+        recommendedCabType: rec.label,
+        recommendedCabCapacity: rec.passengerSeats,
+        cabAssignmentMode: 'fleet_vehicle',
         vendorId: c.vehicle.vendorId,
         vendorName: vendor?.name || 'Assigned Vendor',
         driverId: c.driver.id,
@@ -675,7 +768,446 @@ function runSinglePlan(
   };
 }
 
+export function solveRouteGroupsWithoutFleet(
+  input: OptimizeInput,
+  planId = 'plan-smart-groups',
+  planName = 'Location-Based Route Groups',
+  planDescription = 'Optimized strictly by road distance, travel time, and direction — no vehicle registration required.',
+  maxGroupSize = 6
+): RosterAlternative {
+  const {
+    office,
+    employees,
+    validEmployees,
+    shift,
+    rosterDate,
+    tripType,
+    constraints,
+    weights,
+    matrix,
+  } = input;
+
+  const capLimit = Math.max(2, Math.min(12, maxGroupSize));
+  const unassigned: UnassignedEmployee[] = [];
+  const validIdSet = new Set(validEmployees.map((e) => e.id));
+
+  for (const emp of employees) {
+    if (!validIdSet.has(emp.id)) {
+      const info = classifyUnroutableReason(emp);
+      unassigned.push({
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        employeeName: emp.name,
+        city: emp.city,
+        reasonCode: info.reasonCode,
+        reasonMessage: `${info.label}: ${info.reasonMessage}`,
+      });
+    }
+  }
+
+  const wSum = Math.max(
+    1,
+    weights.distanceWeight + weights.durationWeight + weights.detourWeight + weights.balanceWeight
+  );
+  const wD = weights.distanceWeight / wSum;
+  const wT = weights.durationWeight / wSum;
+  const wDet = weights.detourWeight / wSum;
+
+  const objCost = (m: ReturnType<typeof evaluateRouteMetrics>) =>
+    wD * m.totalDist * 1.4 + wT * m.totalDur * 0.8 + wDet * (m.maxDetourRatio - 1) * 18;
+
+  // Sweep employees radially around the office so nearby corridors group naturally
+  const empItems = validEmployees
+    .map((emp, i) => ({
+      matrixIdx: i + 1,
+      emp,
+      distFromOffice: matrix.distancesKm[i + 1][0],
+      durFromOffice: matrix.durationsMin[i + 1][0],
+      angle: bearingFromOffice(office, emp),
+    }))
+    .sort((a, b) => a.angle - b.angle || b.distFromOffice - a.distFromOffice);
+
+  const groups: number[][] = [];
+
+  for (const item of empItems) {
+    const emp = item.emp;
+    const directDur =
+      tripType === 'pickup'
+        ? matrix.durationsMin[item.matrixIdx][0]
+        : matrix.durationsMin[0][item.matrixIdx];
+
+    if (directDur > constraints.maxRideDurationMin) {
+      unassigned.push({
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        employeeName: emp.name,
+        city: emp.city,
+        reasonCode: 'exceeds_max_ride_duration',
+        reasonMessage: `Direct drive time (${Math.round(directDur)} min) exceeds max ride limit (${constraints.maxRideDurationMin} min).`,
+      });
+      continue;
+    }
+
+    let bestGroupIdx = -1;
+    let bestOrder: number[] = [];
+    let bestMarginal = Infinity;
+
+    for (let g = 0; g < groups.length; g++) {
+      const grp = groups[g];
+      if (grp.length >= capLimit) continue;
+
+      // Cluster cohesion guard (purely road-distance based, zero hardcoded area names!):
+      // Avoid merging distant pockets into a single cab when existing group stops are > 9 km away.
+      const minDistToGroup = Math.min(...grp.map((idx) => matrix.distancesKm[item.matrixIdx][idx]));
+      const avgDistToGroup =
+        grp.reduce((sum, idx) => sum + matrix.distancesKm[item.matrixIdx][idx], 0) / grp.length;
+      if (minDistToGroup > 9.0 && avgDistToGroup > 11.0) continue;
+
+      const baseMetrics = evaluateRouteMetrics(grp, tripType, matrix, constraints.serviceTimePerStopMin);
+      const baseCost = objCost(baseMetrics);
+
+      for (let pos = 0; pos <= grp.length; pos++) {
+        const candidate = [...grp.slice(0, pos), item.matrixIdx, ...grp.slice(pos)];
+        const m = evaluateRouteMetrics(candidate, tripType, matrix, constraints.serviceTimePerStopMin);
+        if (m.maxRideMin > constraints.maxRideDurationMin) continue;
+        if (candidate.length > 1 && m.maxDetourRatio > constraints.maxDetourRatio) continue;
+        const marginal = objCost(m) - baseCost;
+        // Encourage merging close neighbors rather than spawning excess solo cabs
+        if (marginal < bestMarginal && marginal < 24) {
+          bestMarginal = marginal;
+          bestGroupIdx = g;
+          bestOrder = candidate;
+        }
+      }
+    }
+
+    if (bestGroupIdx >= 0) {
+      groups[bestGroupIdx] = bestOrder;
+    } else {
+      // Spawn a new location group dynamically (NO vehicle registration needed!)
+      groups.push([item.matrixIdx]);
+    }
+  }
+
+  // 2-opt TSP ordering inside every group
+  for (let g = 0; g < groups.length; g++) {
+    if (groups[g].length > 2) {
+      const opt = twoOptOrder(groups[g], tripType, matrix, constraints.serviceTimePerStopMin, objCost);
+      const m = evaluateRouteMetrics(opt, tripType, matrix, constraints.serviceTimePerStopMin);
+      if (m.maxRideMin <= constraints.maxRideDurationMin && m.maxDetourRatio <= constraints.maxDetourRatio) {
+        groups[g] = opt;
+      }
+    }
+  }
+
+  const reportingMin = parseTimeToMinutes(shift.reportingTime);
+  const endMin = parseTimeToMinutes(shift.endTime);
+  const dropStartMin = shift.crossesMidnight ? endMin + 1440 : endMin;
+
+  let totalDistanceKm = 0;
+  let totalDurationMin = 0;
+  let maxEmployeeRideMin = 0;
+  let sumUtil = 0;
+
+  const routes: CabRoute[] = groups.map((order, idx) => {
+    const metrics = evaluateRouteMetrics(order, tripType, matrix, constraints.serviceTimePerStopMin);
+    const stops: RouteStop[] = [];
+    const targetOfficeArrivalMin = reportingMin - constraints.bufferBeforeReportingMin;
+    let approxCount = 0;
+
+    if (tripType === 'pickup') {
+      let cursorOffset = -metrics.totalDur;
+      for (let k = 0; k < order.length; k++) {
+        const mIdx = order[k];
+        const emp = validEmployees[mIdx - 1];
+        if (emp.verificationStatus === 'approximate' || emp.verificationStatus === 'needs_review') {
+          approxCount += 1;
+        }
+        const legDist =
+          k < order.length - 1 ? matrix.distancesKm[mIdx][order[k + 1]] : matrix.distancesKm[mIdx][0];
+        const legDur =
+          k < order.length - 1 ? matrix.durationsMin[mIdx][order[k + 1]] : matrix.durationsMin[mIdx][0];
+        const rideMin = Math.round(Math.abs(cursorOffset));
+        const directMin = Math.max(1, Math.round(matrix.durationsMin[mIdx][0]));
+        const eta = addMinutesToDateAndTime(rosterDate, targetOfficeArrivalMin, cursorOffset);
+
+        stops.push({
+          sequence: k + 1,
+          employeeId: emp.id,
+          employeeCode: emp.employeeCode,
+          employeeName: emp.name,
+          locality: emp.locality || emp.city,
+          city: emp.city,
+          lat: emp.lat ?? office.lat,
+          lng: emp.lng ?? office.lng,
+          etaTime: eta.time,
+          etaDate: eta.date,
+          legDistanceKm: Number(legDist.toFixed(2)),
+          legDurationMin: Math.round(legDur),
+          cumulativeRideMin: rideMin,
+          directDurationMin: directMin,
+          detourRatio: Number((rideMin / directMin).toFixed(2)),
+          pickupStatus: 'pending',
+        });
+        cursorOffset += legDur + (k < order.length - 1 ? constraints.serviceTimePerStopMin : 0);
+      }
+
+      const arrival = addMinutesToDateAndTime(rosterDate, targetOfficeArrivalMin, 0);
+      const rec = recommendCabType(stops.length);
+      const util = Math.round((stops.length / rec.passengerSeats) * 100);
+      sumUtil += util;
+      totalDistanceKm += metrics.totalDist;
+      totalDurationMin += metrics.totalDur;
+      if (metrics.maxRideMin > maxEmployeeRideMin) maxEmployeeRideMin = metrics.maxRideMin;
+
+      return {
+        id: `${planId}-rt-${idx + 1}`,
+        routeLabel: `ROUTE-${String(idx + 1).padStart(2, '0')}`,
+        routeName: deriveRouteDisplayName(stops, idx + 1),
+        color: ROUTE_COLORS[idx % ROUTE_COLORS.length],
+        vehicleId: '',
+        vehicleNumber: 'Assign Cab',
+        vehicleType: `${rec.label} (${rec.passengerSeats} pax)`,
+        capacity: rec.passengerSeats,
+        recommendedCabType: rec.label,
+        recommendedCabCapacity: rec.passengerSeats,
+        cabAssignmentMode: 'cab_type_only',
+        approximateStopCount: approxCount,
+        vendorId: '',
+        vendorName: 'Cab Type Allocation',
+        driverId: '',
+        driverName: 'TBD',
+        driverPhone: '',
+        officeId: office.id,
+        officeName: office.name,
+        tripType,
+        stops,
+        totalDistanceKm: Number(metrics.totalDist.toFixed(2)),
+        totalDurationMin: Math.round(metrics.totalDur),
+        officeArrivalTime: arrival.time,
+        officeArrivalDate: arrival.date,
+        utilizationPercent: util,
+        tripStatus: 'scheduled',
+        geometry: [...stops.map((s) => [s.lat, s.lng] as [number, number]), [office.lat, office.lng]],
+        geometrySource: 'straight_fallback',
+      };
+    } else {
+      let elapsed = 0;
+      for (let k = 0; k < order.length; k++) {
+        const mIdx = order[k];
+        const prevIdx = k === 0 ? 0 : order[k - 1];
+        const emp = validEmployees[mIdx - 1];
+        if (emp.verificationStatus === 'approximate' || emp.verificationStatus === 'needs_review') {
+          approxCount += 1;
+        }
+        const legDist = matrix.distancesKm[prevIdx][mIdx];
+        const legDur = matrix.durationsMin[prevIdx][mIdx];
+        elapsed += legDur;
+        const directMin = Math.max(1, Math.round(matrix.durationsMin[0][mIdx]));
+        const eta = addMinutesToDateAndTime(rosterDate, dropStartMin, elapsed);
+
+        stops.push({
+          sequence: k + 1,
+          employeeId: emp.id,
+          employeeCode: emp.employeeCode,
+          employeeName: emp.name,
+          locality: emp.locality || emp.city,
+          city: emp.city,
+          lat: emp.lat ?? office.lat,
+          lng: emp.lng ?? office.lng,
+          etaTime: eta.time,
+          etaDate: eta.date,
+          legDistanceKm: Number(legDist.toFixed(2)),
+          legDurationMin: Math.round(legDur),
+          cumulativeRideMin: Math.round(elapsed),
+          directDurationMin: directMin,
+          detourRatio: Number((elapsed / directMin).toFixed(2)),
+          pickupStatus: 'pending',
+        });
+        elapsed += constraints.serviceTimePerStopMin;
+      }
+
+      const departure = addMinutesToDateAndTime(rosterDate, dropStartMin, 0);
+      const rec = recommendCabType(stops.length);
+      const util = Math.round((stops.length / rec.passengerSeats) * 100);
+      sumUtil += util;
+      totalDistanceKm += metrics.totalDist;
+      totalDurationMin += metrics.totalDur;
+      if (metrics.maxRideMin > maxEmployeeRideMin) maxEmployeeRideMin = metrics.maxRideMin;
+
+      return {
+        id: `${planId}-rt-${idx + 1}`,
+        routeLabel: `ROUTE-${String(idx + 1).padStart(2, '0')}`,
+        routeName: deriveRouteDisplayName(stops, idx + 1),
+        color: ROUTE_COLORS[idx % ROUTE_COLORS.length],
+        vehicleId: '',
+        vehicleNumber: 'Assign Cab',
+        vehicleType: `${rec.label} (${rec.passengerSeats} pax)`,
+        capacity: rec.passengerSeats,
+        recommendedCabType: rec.label,
+        recommendedCabCapacity: rec.passengerSeats,
+        cabAssignmentMode: 'cab_type_only',
+        approximateStopCount: approxCount,
+        vendorId: '',
+        vendorName: 'Cab Type Allocation',
+        driverId: '',
+        driverName: 'TBD',
+        driverPhone: '',
+        officeId: office.id,
+        officeName: office.name,
+        tripType,
+        stops,
+        totalDistanceKm: Number(metrics.totalDist.toFixed(2)),
+        totalDurationMin: Math.round(metrics.totalDur),
+        officeArrivalTime: departure.time,
+        officeArrivalDate: departure.date,
+        utilizationPercent: util,
+        tripStatus: 'scheduled',
+        geometry: [[office.lat, office.lng], ...stops.map((s) => [s.lat, s.lng] as [number, number])],
+        geometrySource: 'straight_fallback',
+      };
+    }
+  });
+
+  const assignedCount = routes.reduce((acc, r) => acc + r.stops.length, 0);
+  return {
+    id: planId,
+    name: planName,
+    description: planDescription,
+    totalDistanceKm: Number(totalDistanceKm.toFixed(2)),
+    totalDurationMin: Math.round(totalDurationMin),
+    totalCabs: routes.length,
+    avgUtilizationPercent: routes.length ? Math.round(sumUtil / routes.length) : 0,
+    assignedEmployees: assignedCount,
+    unassignedCount: unassigned.length,
+    maxEmployeeRideMin: Math.round(maxEmployeeRideMin),
+    routes,
+    unassigned,
+  };
+}
+
+export function autoAssignCabsToRoutes(
+  routes: CabRoute[],
+  vehicles: Vehicle[],
+  drivers: Driver[],
+  vendors: Vendor[],
+  shiftId: string,
+  busyVehicleIds: Set<string> = new Set()
+): { routes: CabRoute[]; warnings: string[]; fleetAssignedCount: number; typeOnlyCount: number } {
+  const warnings: string[] = [];
+  const eligibleVehicles = vehicles
+    .filter((v) => v.available && v.status === 'active')
+    .filter((v) => !v.assignedShiftId || v.assignedShiftId === shiftId)
+    .filter((v) => !busyVehicleIds.has(v.id));
+  const usedVehicleIds = new Set<string>();
+  const driverById = new Map(drivers.map((d) => [d.id, d]));
+  const vendorById = new Map(vendors.map((v) => [v.id, v]));
+
+  // Assign largest routes first so SUVs/Tempos aren't consumed by tiny 2-person routes
+  const order = routes
+    .map((r, idx) => ({ r, idx }))
+    .sort((a, b) => b.r.stops.length - a.r.stops.length);
+
+  const out = [...routes];
+  let fleetAssignedCount = 0;
+  let typeOnlyCount = 0;
+
+  for (const { r, idx } of order) {
+    const pax = r.stops.length;
+    const rec = recommendCabType(pax);
+    // Pick smallest available fleet vehicle that fits all passengers (excluding driver)
+    const suitable = eligibleVehicles
+      .filter((v) => !usedVehicleIds.has(v.id) && getVehiclePassengerCapacity(v) >= pax)
+      .sort((a, b) => getVehiclePassengerCapacity(a) - getVehiclePassengerCapacity(b))[0];
+
+    if (suitable) {
+      usedVehicleIds.add(suitable.id);
+      const cap = getVehiclePassengerCapacity(suitable);
+      const drv = suitable.assignedDriverId ? driverById.get(suitable.assignedDriverId) : undefined;
+      const vnd = vendorById.get(suitable.vendorId);
+      out[idx] = {
+        ...r,
+        vehicleId: suitable.id,
+        vehicleNumber: suitable.vehicleNumber,
+        vehicleType: suitable.vehicleType,
+        capacity: cap,
+        recommendedCabType: rec.label,
+        recommendedCabCapacity: rec.passengerSeats,
+        cabAssignmentMode: 'fleet_vehicle',
+        vendorId: suitable.vendorId,
+        vendorName: vnd?.name || 'Fleet Vehicle',
+        driverId: drv?.id || '',
+        driverName: suitable.driverName || drv?.name || 'Driver TBD',
+        driverPhone: suitable.driverMobile || drv?.phone || '',
+        utilizationPercent: Math.round((pax / Math.max(1, cap)) * 100),
+      };
+      fleetAssignedCount += 1;
+    } else {
+      out[idx] = {
+        ...r,
+        vehicleId: '',
+        vehicleNumber: 'Assign Cab',
+        vehicleType: `${rec.label} (${rec.passengerSeats} pax)`,
+        capacity: rec.passengerSeats,
+        recommendedCabType: rec.label,
+        recommendedCabCapacity: rec.passengerSeats,
+        cabAssignmentMode: 'cab_type_only',
+        vendorId: '',
+        vendorName: 'Cab Type Allocation',
+        driverId: '',
+        driverName: 'TBD',
+        driverPhone: '',
+        utilizationPercent: Math.round((pax / rec.passengerSeats) * 100),
+      };
+      typeOnlyCount += 1;
+      if (eligibleVehicles.length > 0) {
+        warnings.push(
+          `${r.routeName || r.routeLabel} (${pax} pax): assigned recommended ${rec.label} (${rec.passengerSeats} pax) — no free fleet vehicle with sufficient seats.`
+        );
+      }
+    }
+  }
+
+  return { routes: out, warnings, fleetAssignedCount, typeOnlyCount };
+}
+
 export function solveCVRPTWAlternatives(input: OptimizeInput): RosterAlternative[] {
+  const activeFleet = input.vehicles.filter(
+    (v) => v.available && v.status === 'active' && (!v.assignedShiftId || v.assignedShiftId === input.shift.id)
+  );
+
+  // When NO vehicles have been registered yet, generate optimal location-based route groups
+  // across 3 practical cab-capacity presets (SUV 6 pax default, Sedan 4 pax, Tempo Traveller 12 pax)
+  if (activeFleet.length === 0) {
+    const preferredCap = input.preferredMaxGroupSize || 6;
+    const primary = solveRouteGroupsWithoutFleet(
+      input,
+      'plan-smart-default',
+      preferredCap === 4
+        ? 'Compact Sedan Groups (4 pax)'
+        : preferredCap === 12
+        ? 'Shared Shuttle Groups (12 pax)'
+        : 'Balanced Route Groups (Recommended)',
+      `Optimized by real road proximity & direction (up to ${preferredCap} pax/route). Cabs auto-recommended afterward.`,
+      preferredCap
+    );
+    const sedanPlan = solveRouteGroupsWithoutFleet(
+      input,
+      'plan-sedan-4',
+      'Sedan Groups (Max 4 pax)',
+      'Faster pickups with smaller 4-passenger Sedan groups.',
+      4
+    );
+    const tempoPlan = solveRouteGroupsWithoutFleet(
+      input,
+      'plan-tempo-12',
+      'High-Capacity Groups (Max 12 pax)',
+      'Fewer total cabs using SUV / Tempo Traveller capacity where detour allows.',
+      12
+    );
+    return [primary, sedanPlan, tempoPlan];
+  }
+
   const balanced = runSinglePlan(
     input,
     'plan-balanced',

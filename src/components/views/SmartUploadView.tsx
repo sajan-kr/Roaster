@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
+import { apiFetch } from '../../lib/apiClient.ts';
+import { verificationToLegacyGeocodeStatus } from '../../lib/locationStatus.ts';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -424,7 +426,7 @@ export const SmartUploadView: React.FC = () => {
       formData.append('knownShifts', JSON.stringify(shifts.map((s) => s.name)));
       formData.append('knownOffices', JSON.stringify(offices.map((o) => o.name)));
 
-      const res = await fetch('/api/smart-upload/extract', {
+      const res = await apiFetch('/api/smart-upload/extract', {
         method: 'POST',
         headers: { 'x-company-id': activeCompanyId },
         body: formData,
@@ -650,41 +652,51 @@ export const SmartUploadView: React.FC = () => {
       return;
     }
     try {
-      const res = await fetch('/api/geocode', {
+      const res = await apiFetch('/api/geocode/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({
+          query,
+          expectedCity: target.city || undefined,
+          expectedState: target.state || undefined,
+          expectedPinCode: target.pinCode || undefined,
+        }),
       });
-      const data = (await res.json()) as {
-        lat?: number;
-        lng?: number;
-        displayName?: string;
-        confidence?: string;
-        error?: string;
-      };
-      if (!res.ok || typeof data.lat !== 'number' || typeof data.lng !== 'number') {
+      const data = await res.json();
+      const primary = data?.primary || data;
+      if (!res.ok || typeof primary?.lat !== 'number' || typeof primary?.lng !== 'number') {
         setDrafts((prev) =>
           prev.map((d) =>
             d.tempId === draftId
               ? {
                   ...d,
-                  geocodeStatus: 'needs_review',
-                  geocodeError: data.error || 'Address not found. Pin manually on the map.',
+                  geocodeStatus: 'invalid',
+                  verificationStatus: 'failed',
+                  verificationReason: data?.verificationReason || data?.error || 'Address not found. Pin manually on the map.',
+                  geocodeError: data?.error || 'Address not found. Pin manually on the map.',
                 }
               : d
           )
         );
         return;
       }
+      const strict = primary.strictStatus || 'needs_review';
       setDrafts((prev) =>
         prev.map((d) =>
           d.tempId === draftId
             ? {
                 ...d,
-                lat: data.lat,
-                lng: data.lng,
-                geocodeDisplayName: data.displayName,
-                geocodeStatus: data.confidence === 'high' ? 'verified' : 'needs_review',
+                lat: primary.lat,
+                lng: primary.lng,
+                geocodeDisplayName: primary.displayName,
+                geocodeStatus: verificationToLegacyGeocodeStatus(strict),
+                verificationStatus: strict,
+                verificationReason: primary.verificationReason || '',
+                verificationConfidence: primary.confidence || 'low',
+                geocodePrecision: primary.precision || 'unknown',
+                pinCode: primary.pinCode || d.pinCode,
+                pinCodeStatus: primary.pinCodeStatus || d.pinCodeStatus,
+                verificationProvider: primary.provider,
                 geocodeError: undefined,
               }
             : d
@@ -893,7 +905,7 @@ export const SmartUploadView: React.FC = () => {
         },
       };
 
-      const res = await fetch('/api/optimize', {
+      const res = await apiFetch('/api/optimize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

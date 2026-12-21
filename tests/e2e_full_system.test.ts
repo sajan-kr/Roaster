@@ -387,10 +387,10 @@ async function main() {
       return `provider=${geo.json.provider}, lat=${geo.json.lat}, lng=${geo.json.lng}`;
     });
 
-    // Test G: Centralized Readiness Check (disabled without vehicles -> ready with vehicle)
-    await runTest('Test G: Roster Readiness Gate (No Vehicles -> Ready)', async () => {
+    // Test G: Centralized Readiness Check (allows route generation without vehicles, emits warning)
+    await runTest('Test G: Roster Readiness Gate (No Vehicles Warning -> Ready With Fleet)', async () => {
       assert.ok(tempOffice && tempShift);
-      const notReady = evaluateRosterReadiness({
+      const withoutVehicles = evaluateRosterReadiness({
         companyId: tempCompanyId,
         office: tempOffice!,
         shift: tempShift!,
@@ -401,8 +401,8 @@ async function main() {
         vehicles: [],
         hasGeneratedRoster: false,
       });
-      assert.equal(notReady.ready, false);
-      assert.ok(notReady.blockers.some((b) => b.code === 'no_vehicles'));
+      assert.equal(withoutVehicles.ready, true);
+      assert.ok(withoutVehicles.warnings.some((w) => w.code === 'no_vehicles_yet'));
 
       const vRes = await api(`/api/companies/${tempCompanyId}/vehicles`, {
         method: 'POST',
@@ -431,7 +431,7 @@ async function main() {
         hasGeneratedRoster: false,
       });
       assert.equal(ready.ready, true, `Expected ready=true, got blockers: ${JSON.stringify(ready.blockers)}`);
-      return `beforeBlockers=[${notReady.blockers.map((b) => b.code).join(',')}], afterReady=true`;
+      return `beforeWarnings=[${withoutVehicles.warnings.map((w) => w.code).join(',')}], afterReady=true`;
     });
 
     // Test H & I: Route Optimization + Overnight +1d Drop + DB Persistence

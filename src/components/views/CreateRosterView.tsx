@@ -27,8 +27,18 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
+import { apiFetch } from '../../lib/apiClient.ts';
+import {
+  formatEmployeeIdDisplay,
+  getMatchTierLabel,
+  isStrictVerifiedStatus,
+  PRECISION_LABELS,
+  resolveEmployeeVerificationStatus,
+  VERIFICATION_STATUS_STYLES,
+  verificationToLegacyGeocodeStatus,
+} from '../../lib/locationStatus.ts';
 import { formatTime12Hour } from '../../lib/i18n.ts';
-import { detectCrossesMidnight } from '../../lib/optimizer.ts';
+import { CAB_TYPES, detectCrossesMidnight, getVehiclePassengerCapacity, recommendCabType } from '../../lib/optimizer.ts';
 import { evaluateRosterReadiness, type StepStatus } from '../../lib/rosterReadiness.ts';
 import {
   autoDetectSpreadsheetMapping,
@@ -96,6 +106,7 @@ const STEPS: { num: WizardStep; title: string }[] = [
 const STATUS_BADGE: Record<StepStatus, { label: string; cls: string }> = {
   not_started: { label: 'Not Started', cls: 'text-slate-500' },
   in_progress: { label: 'In Progress', cls: 'text-blue-700' },
+  ready_for_review: { label: 'Ready for Review', cls: 'text-indigo-700' },
   completed: { label: 'Completed', cls: 'text-emerald-700' },
   needs_attention: { label: 'Needs Attention', cls: 'text-amber-700' },
 };
@@ -202,18 +213,27 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   const [manualState, setManualState] = useState(activeCompany?.state || '');
   const [manualPin, setManualPin] = useState('');
 
-  // Step 4: Location verification
+  // Step 4: Location verification (strict 5-state + controlled batch + confirmed manual pin)
   const [geocodingAll, setGeocodingAll] = useState(false);
   const [geocodingRowId, setGeocodingRowId] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; currentName: string } | null>(null);
+  const cancelBatchRef = useRef(false);
   const [pinModalDraftId, setPinModalDraftId] = useState<string | null>(null);
   const [pinSearchQuery, setPinSearchQuery] = useState('');
   const [pinSearching, setPinSearching] = useState(false);
+  const [pendingDraftPin, setPendingDraftPin] = useState<{ lat: number; lng: number; label?: string } | null>(null);
 
-  // Step 5: Route generation + Quick Add Vehicle
+  // Step 5: Route generation + post-route cab assignment (NO vehicle registration required first!)
   const [optimizing, setOptimizing] = useState(false);
   const [generatedRoster, setGeneratedRoster] = useState<Roster | null>(null);
   const [optError, setOptError] = useState<string | null>(null);
   const [selectedCabId, setSelectedCabId] = useState<string | null>(null);
+  const [includeApproximate, setIncludeApproximate] = useState(true);
+  const [preferredMaxGroupSize, setPreferredMaxGroupSize] = useState<number>(6);
+  const [autoAssigning, setAutoAssigning] = useState(false);
+  const [assignWarnings, setAssignWarnings] = useState<string[]>([]);
+  const [savingEdits, setSavingEdits] = useState(false);
+  const [showQuickAddVehicle, setShowQuickAddVehicle] = useState(false);
   const [quickVehNum, setQuickVehNum] = useState('');
   const [quickVehCap, setQuickVehCap] = useState(4);
   const [quickVehType, setQuickVehType] = useState('Sedan (4-Seater)');
@@ -233,7 +253,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
     if (!activeCompanyId) return;
     let cancelled = false;
     setDraftHydrated(false);
-    fetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/roster-draft`, {
+    apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/roster-draft`, {
       headers: { 'x-company-id': activeCompanyId },
     })
       .then((r) => (r.ok ? r.json() : null))
@@ -265,7 +285,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   useEffect(() => {
     if (!draftHydrated || !activeCompanyId) return;
     const timer = window.setTimeout(() => {
-      fetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/roster-draft`, {
+      apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/roster-draft`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -316,11 +336,25 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   }, [employees, selectedOffice, selectedShift]);
 
   const verifiedDrafts = useMemo(
-    () => selectedDrafts.filter((d) => typeof d.lat === 'number' && typeof d.lng === 'number' && d.geocodeStatus === 'verified'),
+    () =>
+      selectedDrafts.filter(
+        (d) =>
+          typeof d.lat === 'number' &&
+          typeof d.lng === 'number' &&
+          isStrictVerifiedStatus(resolveEmployeeVerificationStatus(d))
+      ),
     [selectedDrafts]
   );
   const needsVerificationDrafts = useMemo(
-    () => selectedDrafts.filter((d) => !(typeof d.lat === 'number' && typeof d.lng === 'number' && d.geocodeStatus === 'verified')),
+    () =>
+      selectedDrafts.filter(
+        (d) =>
+          !(
+            typeof d.lat === 'number' &&
+            typeof d.lng === 'number' &&
+            isStrictVerifiedStatus(resolveEmployeeVerificationStatus(d))
+          )
+      ),
     [selectedDrafts]
   );
 
@@ -338,9 +372,12 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
         vehicles,
         integrations,
         hasGeneratedRoster: Boolean(generatedRoster),
+        assignedCount: generatedRoster ? generatedRoster.assignedEmployees : undefined,
+        unassignedCount: generatedRoster ? generatedRoster.unassigned.length : undefined,
         routingAvailable: true,
+        includeApproximate,
       }),
-    [activeCompanyId, selectedOffice, selectedShift, rosterDate, savedEmployeesForRoster, selectedDrafts.length, unsavedDrafts.length, vehicles, integrations, generatedRoster]
+    [activeCompanyId, selectedOffice, selectedShift, rosterDate, savedEmployeesForRoster, selectedDrafts.length, unsavedDrafts.length, vehicles, integrations, generatedRoster, includeApproximate]
   );
 
   const duplicateCount = useMemo(() => drafts.filter((d) => d.isDuplicate).length, [drafts]);
@@ -696,7 +733,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   const removeUploadItem = async (item: UploadQueueItem) => {
     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     if (item.serverUploadId) {
-      fetch(`/api/uploads/${encodeURIComponent(activeCompanyId)}/${encodeURIComponent(item.serverUploadId)}?companyId=${encodeURIComponent(activeCompanyId)}`, {
+      apiFetch(`/api/uploads/${encodeURIComponent(activeCompanyId)}/${encodeURIComponent(item.serverUploadId)}?companyId=${encodeURIComponent(activeCompanyId)}`, {
         method: 'DELETE',
         headers: { 'x-company-id': activeCompanyId },
       }).catch(() => {});
@@ -805,6 +842,13 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
         serviceType: d.pickupOrDrop || tripType,
         lat: typeof d.lat === 'number' ? d.lat : undefined,
         lng: typeof d.lng === 'number' ? d.lng : undefined,
+        verificationStatus: resolveEmployeeVerificationStatus(d),
+        verificationReason: d.verificationReason || '',
+        verificationConfidence: d.verificationConfidence,
+        geocodePrecision: d.geocodePrecision || 'unknown',
+        pinCodeStatus: d.pinCodeStatus,
+        verificationProvider: d.verificationProvider || '',
+        verifiedDisplayName: d.geocodeDisplayName || '',
         sourceFileName: d.sourceFileName,
       }));
 
@@ -859,54 +903,136 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
     }
   };
 
-  // Step 4: Geocoding + persisting coordinates to DB
+  // Step 4: Strict geocoding + persisting coordinates to DB when employee is already saved
   const geocodeSingleDraft = async (draft: ExtractedEmployeeDraft, customQuery?: string) => {
     const query = (customQuery || buildGeocodeQuery(draft)).trim();
     if (query.length < 4) {
-      updateDraftField(draft.tempId, { geocodeStatus: 'needs_review', geocodeError: 'Address too short to search' });
-      return false;
+      updateDraftField(draft.tempId, {
+        geocodeStatus: 'invalid',
+        verificationStatus: 'failed',
+        verificationReason: 'Address too short to verify.',
+        geocodeError: 'Address too short to search',
+      });
+      return 'failed' as const;
     }
     setGeocodingRowId(draft.tempId);
     try {
-      const res = await fetch('/api/geocode', {
+      const res = await apiFetch('/api/geocode/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({
+          query,
+          expectedCity: draft.city || undefined,
+          expectedState: draft.state || undefined,
+          expectedPinCode: draft.pinCode || undefined,
+          expectedLocality: draft.sector || undefined,
+          referenceLat: selectedOffice?.lat,
+          referenceLng: selectedOffice?.lng,
+        }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        updateDraftField(draft.tempId, { geocodeStatus: 'needs_review', geocodeError: data.error || 'Location not found' });
-        return false;
+      const primary = data?.primary;
+      if (!res.ok || !primary) {
+        updateDraftField(draft.tempId, {
+          geocodeStatus: 'invalid',
+          verificationStatus: 'failed',
+          verificationReason: data?.verificationReason || data?.error || 'Location not found',
+          geocodeError: data?.error || 'Location not found',
+        });
+        return 'failed' as const;
       }
+      const strict = (primary.strictStatus || 'needs_review') as NonNullable<ExtractedEmployeeDraft['verificationStatus']>;
+      const acceptCoords = strict !== 'failed';
+      const acceptPin = (strict === 'auto_verified' || strict === 'approximate') && Boolean(primary.pinCode);
       updateDraftField(draft.tempId, {
-        lat: Number(data.lat),
-        lng: Number(data.lng),
-        geocodeStatus: 'verified',
-        geocodeDisplayName: data.displayName || query,
-        geocodeError: undefined,
+        lat: acceptCoords ? Number(primary.lat) : undefined,
+        lng: acceptCoords ? Number(primary.lng) : undefined,
+        geocodeStatus: verificationToLegacyGeocodeStatus(strict),
+        verificationStatus: strict,
+        verificationReason: primary.verificationReason || '',
+        verificationConfidence: primary.confidence || 'low',
+        geocodePrecision: acceptCoords ? (primary.precision || 'unknown') : 'unknown',
+        pinCode: acceptPin ? primary.pinCode : draft.pinCode,
+        pinCodeStatus: acceptPin ? (primary.pinCodeStatus || draft.pinCodeStatus) : draft.pinCodeStatus,
+        verificationProvider: primary.provider || '',
+        geocodeDisplayName: primary.displayName || query,
+        geocodeError: acceptCoords ? undefined : primary.verificationReason || 'Rejected invalid match.',
       });
-      return true;
+      // Also persist immediately to SQLite if this draft corresponds to an already-saved employee
+      const dbId = savedDbIdsByTemp[draft.tempId];
+      if (dbId) {
+        apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(dbId)}/verification`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
+          body: JSON.stringify({
+            lat: acceptCoords ? Number(primary.lat) : null,
+            lng: acceptCoords ? Number(primary.lng) : null,
+            verificationStatus: strict,
+            verificationReason: primary.verificationReason || '',
+            verificationConfidence: primary.confidence || 'low',
+            geocodePrecision: acceptCoords ? (primary.precision || 'unknown') : 'unknown',
+            pinCode: acceptPin ? primary.pinCode : undefined,
+            pinCodeStatus: acceptPin ? (primary.pinCodeStatus || undefined) : undefined,
+            verificationProvider: primary.provider || '',
+            verifiedDisplayName: primary.displayName || query,
+          }),
+        }).catch(() => {});
+      }
+      return strict;
     } catch {
-      updateDraftField(draft.tempId, { geocodeStatus: 'needs_review', geocodeError: 'Network error while searching address' });
-      return false;
+      updateDraftField(draft.tempId, {
+        geocodeStatus: 'needs_review',
+        verificationStatus: 'needs_review',
+        verificationReason: 'Network error while searching address.',
+        geocodeError: 'Network error while searching address',
+      });
+      return 'failed' as const;
     } finally {
       setGeocodingRowId(null);
     }
   };
 
-  const handleBatchGeocode = async () => {
-    const targets = selectedDrafts.filter((d) => d.geocodeStatus !== 'verified' || typeof d.lat !== 'number');
+  const handleBatchGeocode = async (onlyFailed = false) => {
+    if (geocodingAll) return;
+    const targets = selectedDrafts.filter((d) => {
+      const st = resolveEmployeeVerificationStatus(d);
+      if (onlyFailed) return st === 'failed' || st === 'needs_review';
+      return st !== 'manually_verified' && !isStrictVerifiedStatus(st);
+    });
     if (targets.length === 0) {
-      showToast('All selected employee addresses are already verified.', 'info');
+      showToast(
+        onlyFailed
+          ? 'No failed or unreviewed addresses remaining.'
+          : 'All selected employee addresses are already strictly verified.',
+        'info'
+      );
       return;
     }
+    cancelBatchRef.current = false;
     setGeocodingAll(true);
-    let ok = 0;
-    for (const d of targets) {
-      if (await geocodeSingleDraft(d)) ok += 1;
+    setBatchProgress({ done: 0, total: targets.length, currentName: '' });
+    let autoOk = 0;
+    let approx = 0;
+    let review = 0;
+    let failed = 0;
+    for (let i = 0; i < targets.length; i++) {
+      if (cancelBatchRef.current) break;
+      const d = targets[i];
+      setBatchProgress({ done: i, total: targets.length, currentName: d.name });
+      const status = await geocodeSingleDraft(d);
+      if (status === 'auto_verified' || status === 'manually_verified') autoOk += 1;
+      else if (status === 'approximate') approx += 1;
+      else if (status === 'failed') failed += 1;
+      else review += 1;
+      setBatchProgress({ done: i + 1, total: targets.length, currentName: d.name });
+      if (!cancelBatchRef.current && i < targets.length - 1) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
     }
     setGeocodingAll(false);
-    showToast(`Verified ${ok} of ${targets.length} address${targets.length === 1 ? '' : 'es'}. Pin any remaining addresses manually.`);
+    showToast(
+      `Checked ${autoOk + approx + review + failed}/${targets.length}: ${autoOk} matched, ${approx} approximate, ${review} needs review, ${failed} failed.`
+    );
   };
 
   const handleQuickAddVehicle = async (e: React.FormEvent) => {
@@ -942,15 +1068,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
 
     setOptimizing(true);
     setOptError(null);
+    setAssignWarnings([]);
     try {
-      const empSource = savedEmployeesForRoster.filter(
-        (e) =>
-          e.status === 'active' &&
-          typeof e.lat === 'number' &&
-          typeof e.lng === 'number' &&
-          e.geocodeStatus === 'verified'
-      );
-
+      const empSource = savedEmployeesForRoster.filter((e) => e.status === 'active');
       const availableVehicles = vehicles.filter((v) => v.available && v.status === 'active');
       const constraints = {
         maxRideDurationMin: maxRideMin,
@@ -961,7 +1081,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       };
       const weights = { distanceWeight: 70, durationWeight: 80, detourWeight: 60, balanceWeight: 50 };
 
-      const res = await fetch('/api/optimize', {
+      const res = await apiFetch('/api/optimize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
         body: JSON.stringify({
@@ -969,6 +1089,8 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           shift: selectedShift,
           rosterDate,
           tripType,
+          includeApproximate,
+          preferredMaxGroupSize,
           employees: empSource.map(({ address: _addr, ...rest }) => rest),
           vehicles: availableVehicles,
           drivers,
@@ -979,7 +1101,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       });
       const data = await res.json();
       if (!res.ok) {
-        setOptError(data.error || 'Could not generate cab routes.');
+        setOptError(data.error || 'Could not generate automatic routes.');
         return;
       }
 
@@ -1711,14 +1833,55 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <div>
                 <h2 className="text-base font-bold text-[#0B1F3A]">Step 4 — Verify Employee Locations on Map</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {verifiedDrafts.length} verified · {needsVerificationDrafts.length} needing verification. Coordinates are never invented.
+                  Saved DB: {readiness.verifiedCount} verified · {readiness.approximateCount} approximate · {readiness.needsReviewCount} needs review · {readiness.failedCount} search failed ({savedEmployeesForRoster.length} active total).
+                  {unsavedDrafts.length > 0 && (
+                    <span className="ml-1 font-semibold text-amber-700">
+                      · {unsavedDrafts.length} unsaved draft row{unsavedDrafts.length === 1 ? '' : 's'} (save in Step 3 to sync counts)
+                    </span>
+                  )}
                 </p>
               </div>
-              <button onClick={() => void handleBatchGeocode()} disabled={geocodingAll || selectedDrafts.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50 cursor-pointer">
-                {geocodingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
-                {geocodingAll ? 'Verifying Addresses...' : 'Verify All Addresses'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {geocodingAll && (
+                  <button
+                    onClick={() => {
+                      cancelBatchRef.current = true;
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Stop
+                  </button>
+                )}
+                <button
+                  onClick={() => void handleBatchGeocode(true)}
+                  disabled={geocodingAll || selectedDrafts.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry Failed Only
+                </button>
+                <button onClick={() => void handleBatchGeocode(false)} disabled={geocodingAll || selectedDrafts.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50 cursor-pointer">
+                  {geocodingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+                  {geocodingAll
+                    ? `Verifying ${batchProgress ? `${batchProgress.done}/${batchProgress.total}` : '...'}`
+                    : 'Verify All Employee Addresses'}
+                </button>
+              </div>
             </div>
+
+            {batchProgress && geocodingAll && (
+              <div className="mt-3 space-y-1">
+                <div className="text-[11px] font-medium text-slate-600">
+                  Checking: {batchProgress.currentName} ({batchProgress.done}/{batchProgress.total})
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-blue-100">
+                  <div
+                    className="h-full bg-[#1D4ED8] transition-all"
+                    style={{ width: `${batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {selectedDrafts.length === 0 ? (
               <div className="mt-4 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-600">
@@ -1728,22 +1891,40 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-12">
                 <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 lg:col-span-6">
                   {selectedDrafts.map((d) => {
-                    const verified = d.geocodeStatus === 'verified' && typeof d.lat === 'number' && typeof d.lng === 'number';
+                    const vStatus = resolveEmployeeVerificationStatus(d);
                     return (
                       <div key={d.tempId} className="flex items-start justify-between gap-3 p-3 text-xs">
                         <div className="min-w-0">
                           <div className="font-bold text-[#0B1F3A]">{d.name}</div>
                           <div className="text-slate-600">{d.addressLine}, {d.city} {d.pinCode}</div>
-                          <div className={`mt-1 font-semibold ${verified ? 'text-emerald-700' : 'text-amber-700'}`}>
-                            {verified ? `Verified (${d.lat?.toFixed(4)}, ${d.lng?.toFixed(4)})` : 'Location Needs Verification'}
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${VERIFICATION_STATUS_STYLES[vStatus]}`}>
+                              {getMatchTierLabel(vStatus, d.geocodePrecision)}
+                            </span>
+                            {typeof d.lat === 'number' && typeof d.lng === 'number' && (
+                              <span className="font-mono text-[10px] text-slate-500">
+                                {d.lat.toFixed(5)}, {d.lng.toFixed(5)}
+                              </span>
+                            )}
+                            {d.geocodePrecision && d.geocodePrecision !== 'unknown' && (
+                              <span className="text-[10px] text-slate-400">· {PRECISION_LABELS[d.geocodePrecision]}</span>
+                            )}
                           </div>
+                          {d.verificationReason && <div className="mt-0.5 text-[10px] text-slate-500">{d.verificationReason}</div>}
                           {d.geocodeError && <div className="text-[11px] text-red-600">{d.geocodeError}</div>}
                         </div>
                         <div className="flex shrink-0 flex-col gap-1.5">
                           <button onClick={() => void geocodeSingleDraft(d)} disabled={geocodingRowId === d.tempId} className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer">
                             {geocodingRowId === d.tempId ? 'Finding...' : 'Find Pin'}
                           </button>
-                          <button onClick={() => { setPinModalDraftId(d.tempId); setPinSearchQuery(buildGeocodeQuery(d)); }} className="rounded border border-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-blue-50 cursor-pointer">
+                          <button
+                            onClick={() => {
+                              setPendingDraftPin(null);
+                              setPinModalDraftId(d.tempId);
+                              setPinSearchQuery(buildGeocodeQuery(d));
+                            }}
+                            className="rounded border border-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                          >
                             Pin on Map
                           </button>
                         </div>
@@ -1754,21 +1935,27 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 <div className="lg:col-span-6">
                   <RouteMap
                     office={selectedOffice}
-                    employees={verifiedDrafts.map((d) => ({
-                      id: d.tempId,
-                      companyId: activeCompanyId,
-                      employeeCode: d.employeeCode,
-                      name: d.name,
-                      officeId: selectedOffice?.id || '',
-                      shiftId: selectedShift?.id || '',
-                      serviceType: d.pickupOrDrop,
-                      status: 'active',
-                      city: d.city,
-                      locality: d.addressLine,
-                      lat: d.lat,
-                      lng: d.lng,
-                      geocodeStatus: 'verified',
-                    }))}
+                    employees={selectedDrafts
+                      .filter((d) => typeof d.lat === 'number' && typeof d.lng === 'number')
+                      .map((d) => {
+                        const vStatus = resolveEmployeeVerificationStatus(d);
+                        return {
+                          id: d.tempId,
+                          companyId: activeCompanyId,
+                          employeeCode: d.employeeCode,
+                          name: d.name,
+                          officeId: selectedOffice?.id || '',
+                          shiftId: selectedShift?.id || '',
+                          serviceType: d.pickupOrDrop,
+                          status: 'active',
+                          city: d.city,
+                          locality: d.addressLine,
+                          lat: d.lat,
+                          lng: d.lng,
+                          geocodeStatus: verificationToLegacyGeocodeStatus(vStatus),
+                          verificationStatus: vStatus,
+                        };
+                      })}
                     heightClass="h-[420px]"
                   />
                 </div>
@@ -1788,15 +1975,21 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
         </div>
       )}
 
-      {/* STEP 5: CAB ROUTES (CENTRALIZED READINESS CHECK + REAL OPTIMIZATION) */}
+      {/* STEP 5: AUTOMATIC ROUTE GENERATION FIRST -> CAB SELECTION & AUTO-ASSIGN AFTER */}
       {step === 5 && (
         <div className="space-y-5">
+          {/* 5A: Route Generation Summary (NO vehicle registration required!) */}
           <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <h2 className="text-base font-bold text-[#0B1F3A]">Step 5 — Generate Cab Routes</h2>
+                <h2 className="text-base font-bold text-[#0B1F3A]">Step 5 — Generate Automatic Routes & Assign Cabs</h2>
                 <p className="mt-1 text-xs text-slate-600">
-                  {selectedOffice?.name || 'No office'} · {selectedShift?.name || 'No shift'} · {rosterDate} · {readiness.verifiedCount} verified employee{readiness.verifiedCount === 1 ? '' : 's'} · {readiness.activeVehicleCount} cab{readiness.activeVehicleCount === 1 ? '' : 's'} ({readiness.totalVehicleSeats} seats)
+                  {selectedOffice?.name || 'No office'} · {selectedShift?.name || 'No shift'} · {rosterDate} ·{' '}
+                  <strong className="text-emerald-700">{readiness.usableCount} routable</strong>{' '}
+                  ({readiness.verifiedCount} verified{readiness.approximateCount > 0 ? `, ${readiness.approximateCount} approximate` : ''}) ·{' '}
+                  {readiness.activeVehicleCount > 0
+                    ? `${readiness.activeVehicleCount} fleet cab${readiness.activeVehicleCount === 1 ? '' : 's'} (${readiness.totalVehicleSeats} pax seats)`
+                    : 'No vehicles added yet — cab types auto-recommended'}
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1.5">
@@ -1806,7 +1999,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E40AF] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {optimizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RouteIcon className="h-4 w-4" />}
-                  {optimizing ? 'Generating Cab Routes...' : t.generateOptimizedRoutes.toUpperCase()}
+                  {optimizing ? 'Grouping Locations & Routing...' : generatedRoster ? 'REGENERATE AUTOMATIC ROUTES' : 'GENERATE AUTOMATIC ROUTES'}
                 </button>
                 {!readiness.ready && readiness.primaryReason && (
                   <span className="text-xs font-semibold text-amber-800">{readiness.primaryReason}</span>
@@ -1814,7 +2007,32 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               </div>
             </div>
 
-            {/* Centralized Readiness Blocker Checklist (NEVER leave disabled without explanation!) */}
+            {/* Planning Options (No forced vehicle registration!) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+              <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeApproximate}
+                  onChange={(e) => setIncludeApproximate(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8]"
+                />
+                <span>Include approximate / locality-level matches with a review flag</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-slate-600">Target Route Size:</span>
+                <select
+                  value={preferredMaxGroupSize}
+                  onChange={(e) => setPreferredMaxGroupSize(Number(e.target.value))}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-[#0B1F3A]"
+                >
+                  <option value={4}>Sedan — Max 4 pax</option>
+                  <option value={6}>SUV — Max 6 pax (Recommended)</option>
+                  <option value={12}>Tempo Traveller — Max 12 pax</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Hard blockers only (missing office/shift/0 usable coords) */}
             {!readiness.ready && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
@@ -1835,31 +2053,20 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               </div>
             )}
 
-            {/* Quick Add Vehicle when fleet capacity is missing */}
-            {readiness.activeVehicleCount === 0 && (
-              <form onSubmit={handleQuickAddVehicle} className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#0B1F3A]">
-                  <Car className="h-4 w-4 text-[#1D4ED8]" /> Quick Add Vehicle
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-                  <input required value={quickVehNum} onChange={(e) => setQuickVehNum(e.target.value)} placeholder="Vehicle No (e.g. PB-65-AB-1001)" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
-                  <select value={quickVehType} onChange={(e) => {
-                    const val = e.target.value;
-                    setQuickVehType(val);
-                    if (val.includes('4')) setQuickVehCap(4);
-                    else if (val.includes('6')) setQuickVehCap(6);
-                    else if (val.includes('12')) setQuickVehCap(12);
-                  }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                    <option>Sedan (4-Seater)</option>
-                    <option>SUV (6-Seater)</option>
-                    <option>Tempo Traveller (12)</option>
-                  </select>
-                  <input type="number" min={1} max={60} value={quickVehCap} onChange={(e) => setQuickVehCap(Number(e.target.value))} placeholder="Seats" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
-                  <button type="submit" disabled={addingVeh} className="rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer">
-                    {addingVeh ? 'Adding...' : 'Add Vehicle'}
-                  </button>
-                </div>
-              </form>
+            {/* Non-blocking informational warnings */}
+            {readiness.ready && readiness.warnings.length > 0 && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-[#0B1F3A] space-y-1">
+                {readiness.warnings.map((w, i) => (
+                  <div key={i} className="flex flex-wrap items-center justify-between gap-2">
+                    <span>• {w.message}</span>
+                    {w.step === 4 && (
+                      <button type="button" onClick={() => setStep(4)} className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer">
+                        Review Locations
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
 
             {optError && (
@@ -1869,31 +2076,128 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
 
           {generatedRoster && (
             <div className="space-y-5">
-              <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-2.5 text-xs ${usesFallbackGeometry ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
-                <span>
+              {/* Toolbar: Auto Assign Cabs + Save + Approve + Exports */}
+              <div className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs ${usesFallbackGeometry ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+                <div>
                   {usesFallbackGeometry
-                    ? 'Note: Live road routing was temporarily unavailable, so road-adjusted distance estimates are shown.'
-                    : `Routes calculated and saved via ${generatedRoster.routingProvider} (${generatedRoster.solverEngine}).`}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => void updateRosterStatus(generatedRoster.id, 'approved')} className="rounded-md bg-emerald-700 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Approve Roster</button>
-                  <button onClick={() => void updateRosterStatus(generatedRoster.id, 'locked')} className="rounded-md bg-[#0B1F3A] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Lock Roster</button>
+                    ? 'Live road routing was temporarily unavailable; road-adjusted distance estimates are shown.'
+                    : `Routes calculated via ${generatedRoster.routingProvider} (${generatedRoster.solverEngine}).`}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={async () => {
+                      setAutoAssigning(true);
+                      setAssignWarnings([]);
+                      try {
+                        const res = await apiFetch(
+                          `/api/companies/${encodeURIComponent(activeCompanyId)}/rosters/${encodeURIComponent(generatedRoster.id)}/auto-assign-cabs`,
+                          { method: 'POST', headers: { 'x-company-id': activeCompanyId } }
+                        );
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error || 'Could not auto-assign cabs.');
+                        setGeneratedRoster(data.roster);
+                        hydratePersistedRoster(data.roster);
+                        setAssignWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+                        showToast(
+                          data.fleetAssignedCount > 0
+                            ? `Auto-assigned ${data.fleetAssignedCount} fleet vehicle(s); ${data.typeOnlyCount} route(s) set to recommended cab type.`
+                            : `Recommended suitable cab types (Sedan 4 / SUV 6 / Tempo 12) for all ${data.typeOnlyCount} route(s).`
+                        );
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'Auto-assign failed.', 'error');
+                      } finally {
+                        setAutoAssigning(false);
+                      }
+                    }}
+                    disabled={autoAssigning}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#D97706] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#B45309] cursor-pointer"
+                  >
+                    {autoAssigning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Car className="h-3.5 w-3.5" />}
+                    AUTO ASSIGN CABS
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setSavingEdits(true);
+                      try {
+                        const saved = await saveRoster(generatedRoster);
+                        setGeneratedRoster(saved);
+                        showToast('Route changes saved.');
+                      } catch {
+                        showToast('Failed to save route edits.', 'error');
+                      } finally {
+                        setSavingEdits(false);
+                      }
+                    }}
+                    disabled={savingEdits}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Save className="h-3.5 w-3.5" /> {savingEdits ? 'Saving...' : 'Save Routes'}
+                  </button>
+                  <button onClick={() => void updateRosterStatus(generatedRoster.id, 'approved')} className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer">Approve</button>
+                  <button onClick={() => void updateRosterStatus(generatedRoster.id, 'locked')} className="rounded-md bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer">Lock</button>
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <button onClick={() => exportRowsToExcel(`smartcab_roster_${generatedRoster.rosterDate}.xlsx`, 'Roster', buildRosterExportRows(generatedRoster))} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Excel Roster</button>
-                <button onClick={() => exportCabWiseRosterPdf(generatedRoster, activeCompany?.name || 'SmartCab')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> PDF Cab-wise Roster</button>
-                <button onClick={() => exportRowsToExcel(`smartcab_employee_roster_${generatedRoster.rosterDate}.xlsx`, 'Employees', buildEmployeeReportRows(employees, [generatedRoster]))} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Employee-wise Roster</button>
-                <button onClick={() => exportDriverRouteSheetPdf(generatedRoster, activeCompany?.name || 'SmartCab')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Driver-wise Route Sheet</button>
+              {assignWarnings.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                  <div className="font-semibold">Cab Assignment Notes:</div>
+                  {assignWarnings.map((w, i) => <div key={i}>• {w}</div>)}
+                </div>
+              )}
+
+              {/* Export Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => exportRowsToExcel(`smartcab_roster_${generatedRoster.rosterDate}.xlsx`, 'Roster', buildRosterExportRows(generatedRoster))} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Excel Roster</button>
+                  <button onClick={() => exportCabWiseRosterPdf(generatedRoster, activeCompany?.name || 'SmartCab')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> PDF Cab-wise Roster</button>
+                  <button onClick={() => exportRowsToExcel(`smartcab_employee_roster_${generatedRoster.rosterDate}.xlsx`, 'Employees', buildEmployeeReportRows(employees, [generatedRoster]))} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Employee-wise Roster</button>
+                  <button onClick={() => exportDriverRouteSheetPdf(generatedRoster, activeCompany?.name || 'SmartCab')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"><Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Driver-wise Route Sheet</button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickAddVehicle((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Fleet Vehicle (Optional)
+                </button>
               </div>
 
+              {showQuickAddVehicle && (
+                <form onSubmit={handleQuickAddVehicle} className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#0B1F3A]">
+                      <Car className="h-4 w-4 text-[#1D4ED8]" /> Add Fleet Vehicle (Optional — for real vehicle numbers & drivers)
+                    </div>
+                    <button type="button" onClick={() => setShowQuickAddVehicle(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="h-4 w-4" /></button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                    <input required value={quickVehNum} onChange={(e) => setQuickVehNum(e.target.value)} placeholder="Vehicle No (e.g. PB-65-AB-1001)" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
+                    <select value={quickVehType} onChange={(e) => {
+                      const val = e.target.value;
+                      setQuickVehType(val);
+                      if (val.includes('4')) setQuickVehCap(4);
+                      else if (val.includes('6')) setQuickVehCap(6);
+                      else if (val.includes('12')) setQuickVehCap(12);
+                    }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option>Sedan (4-Seater)</option>
+                      <option>SUV (6-Seater)</option>
+                      <option>Tempo Traveller (12)</option>
+                    </select>
+                    <input type="number" min={1} max={60} value={quickVehCap} onChange={(e) => setQuickVehCap(Number(e.target.value))} placeholder="Passenger Seats" className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
+                    <button type="submit" disabled={addingVeh} className="rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer">
+                      {addingVeh ? 'Adding...' : 'Add Vehicle'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* KPI Strip */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
                 {[
                   ['Total Employees', generatedRoster.totalEmployees],
                   ['Assigned', generatedRoster.assignedEmployees],
                   ['Unassigned', generatedRoster.unassigned.length],
-                  ['Cabs Needed', generatedRoster.routes.length],
+                  ['Routes / Cabs', generatedRoster.routes.length],
                   ['Total Distance', `${generatedRoster.totalDistanceKm} km`],
                   ['Total Duration', `${generatedRoster.totalDurationMin} min`],
                 ].map(([label, val]) => (
@@ -1904,56 +2208,313 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 ))}
               </div>
 
+              {/* Route Cards + Map */}
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 <div className="space-y-3 lg:col-span-5">
-                  {generatedRoster.routes.map((rt) => (
-                    <div key={rt.id} onClick={() => setSelectedCabId(rt.id)} className={`rounded-xl border bg-white p-4 cursor-pointer ${selectedCabId === rt.id ? 'border-[#1D4ED8] bg-blue-50/30' : 'border-slate-200 hover:border-slate-300'}`}>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: rt.color }} />
-                            <span className="font-mono text-sm font-bold text-[#0B1F3A]">{rt.routeLabel}</span>
-                            <span className="text-xs text-slate-500">· {rt.vehicleNumber}</span>
-                          </div>
-                          <div className="mt-0.5 text-xs text-slate-600">
-                            Driver: {rt.driverName} · {rt.stops.length}/{rt.capacity} seats · Arrival: {formatTime12Hour(rt.officeArrivalTime)}
-                          </div>
-                        </div>
-                        <div className="text-right font-mono text-xs tabular-nums text-slate-700">
-                          <div>{rt.totalDistanceKm} km</div>
-                          <div className="text-slate-500">{rt.totalDurationMin} min</div>
-                        </div>
-                      </div>
-                      <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 text-xs">
-                        {rt.stops.map((s) => (
-                          <div key={s.employeeId} className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="font-medium text-[#0B1F3A]"><span className="mr-1.5 font-mono font-bold text-[#1D4ED8]">{s.sequence}.</span>{s.employeeName}</div>
-                              <div className="truncate text-[11px] text-slate-500">{s.locality}, {s.city}</div>
+                  {generatedRoster.routes.map((rt) => {
+                    const rec = recommendCabType(rt.stops.length);
+                    return (
+                      <div key={rt.id} onClick={() => setSelectedCabId(rt.id)} className={`rounded-xl border bg-white p-4 space-y-3 cursor-pointer ${selectedCabId === rt.id ? 'border-[#1D4ED8] bg-blue-50/25' : 'border-slate-200 hover:border-slate-300'}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="inline-block h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: rt.color }} />
+                              <input
+                                value={rt.routeName || rt.routeLabel}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  const nextName = e.target.value;
+                                  setGeneratedRoster((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          routes: prev.routes.map((r) => (r.id === rt.id ? { ...r, routeName: nextName } : r)),
+                                        }
+                                      : prev
+                                  );
+                                }}
+                                aria-label="Route Name"
+                                className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm font-bold text-[#0B1F3A] hover:border-slate-300 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                              />
                             </div>
-                            <span className="shrink-0 font-mono text-[11px] text-slate-600 tabular-nums">
-                              {formatTime12Hour(s.etaTime)}
-                              {s.etaDate !== generatedRoster.rosterDate && <span className="ml-1 font-semibold text-amber-700">+1d</span>}
-                            </span>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                              <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${rt.cabAssignmentMode === 'fleet_vehicle' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
+                                {rt.cabAssignmentMode === 'fleet_vehicle' ? rt.vehicleNumber : `Suggested: ${rt.recommendedCabType || rec.label} (${rt.capacity} pax)`}
+                              </span>
+                              <span>· {rt.stops.length}/{rt.capacity} pax</span>
+                              <span>
+                                · {rt.tripType === 'drop' ? 'Drop Departure' : 'Office Arrival'} {rt.officeArrivalDate ? `${rt.officeArrivalDate}, ` : ''}{formatTime12Hour(rt.officeArrivalTime)}
+                              </span>
+                              {(rt.approximateStopCount || 0) > 0 && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                  {rt.approximateStopCount} approx pin
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        ))}
+                          <div className="shrink-0 text-right font-mono text-xs tabular-nums text-slate-700">
+                            <div>{rt.totalDistanceKm} km</div>
+                            <div className="text-slate-500">{rt.totalDurationMin} min</div>
+                          </div>
+                        </div>
+
+                        {/* Cab Type Selection / Optional Fleet Assignment */}
+                        <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5 text-[11px]" onClick={(e) => e.stopPropagation()}>
+                          <select
+                            value={rt.recommendedCabType || rec.label}
+                            onChange={(e) => {
+                              const spec = CAB_TYPES.find((c) => c.label === e.target.value);
+                              if (!spec) return;
+                              if (rt.stops.length > spec.passengerSeats) {
+                                showToast(`Cannot pick ${spec.label} (${spec.passengerSeats} pax) for ${rt.stops.length} passengers.`, 'error');
+                                return;
+                              }
+                              setGeneratedRoster((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      routes: prev.routes.map((r) =>
+                                        r.id === rt.id
+                                          ? {
+                                              ...r,
+                                              recommendedCabType: spec.label,
+                                              recommendedCabCapacity: spec.passengerSeats,
+                                              vehicleType: `${spec.label} (${spec.passengerSeats} pax)`,
+                                              capacity: spec.passengerSeats,
+                                              vehicleId: '',
+                                              vehicleNumber: 'Assign Cab',
+                                              cabAssignmentMode: 'cab_type_only',
+                                              utilizationPercent: Math.round((r.stops.length / spec.passengerSeats) * 100),
+                                            }
+                                          : r
+                                      ),
+                                    }
+                                  : prev
+                              );
+                            }}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-[#0B1F3A]"
+                          >
+                            {CAB_TYPES.map((c) => (
+                              <option key={c.id} value={c.label} disabled={rt.stops.length > c.passengerSeats}>
+                                {c.label} ({c.passengerSeats} pax){rt.stops.length > c.passengerSeats ? ' — Too small' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={rt.vehicleId || ''}
+                            onChange={(e) => {
+                              const vId = e.target.value;
+                              if (!vId) {
+                                setGeneratedRoster((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        routes: prev.routes.map((r) =>
+                                          r.id === rt.id
+                                            ? { ...r, vehicleId: '', vehicleNumber: 'Assign Cab', cabAssignmentMode: 'cab_type_only' }
+                                            : r
+                                        ),
+                                      }
+                                    : prev
+                                );
+                                return;
+                              }
+                              const v = vehicles.find((x) => x.id === vId);
+                              if (!v) return;
+                              const cap = getVehiclePassengerCapacity(v);
+                              if (rt.stops.length > cap) {
+                                showToast(`${v.vehicleNumber} holds ${cap} passengers, fewer than ${rt.stops.length} assigned.`, 'error');
+                                return;
+                              }
+                              if (!v.available || v.status !== 'active') {
+                                showToast(`${v.vehicleNumber} is marked ${v.status} / unavailable.`, 'error');
+                                return;
+                              }
+                              setGeneratedRoster((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      routes: prev.routes.map((r) =>
+                                        r.id === rt.id
+                                          ? {
+                                              ...r,
+                                              vehicleId: v.id,
+                                              vehicleNumber: v.vehicleNumber,
+                                              vehicleType: v.vehicleType,
+                                              capacity: cap,
+                                              driverName: v.driverName || 'Driver TBD',
+                                              driverPhone: v.driverMobile || '',
+                                              cabAssignmentMode: 'fleet_vehicle',
+                                              utilizationPercent: Math.round((r.stops.length / Math.max(1, cap)) * 100),
+                                            }
+                                          : r
+                                      ),
+                                    }
+                                  : prev
+                              );
+                            }}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700"
+                          >
+                            <option value="">Vehicle No (Optional / TBD)</option>
+                            {vehicles.map((v) => {
+                              const cap = getVehiclePassengerCapacity(v);
+                              const disabled = !v.available || v.status !== 'active' || rt.stops.length > cap;
+                              return (
+                                <option key={v.id} value={v.id} disabled={disabled}>
+                                  {v.vehicleNumber} ({cap} pax{!v.available || v.status !== 'active' ? ` · ${v.status}` : ''})
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        {/* Stops list with Move / Remove */}
+                        <div className="space-y-1.5 border-t border-slate-100 pt-2.5 text-xs" onClick={(e) => e.stopPropagation()}>
+                          {rt.stops.map((s) => (
+                            <div key={s.employeeId} className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium text-[#0B1F3A]">
+                                  <span className="mr-1.5 font-mono font-bold text-[#1D4ED8]">{s.sequence}.</span>
+                                  {s.employeeName}
+                                  <span className="ml-1.5 font-mono text-[10px] text-slate-400">
+                                    {formatEmployeeIdDisplay(s.employeeCode) !== 'Not Assigned' ? formatEmployeeIdDisplay(s.employeeCode) : ''}
+                                  </span>
+                                </div>
+                                <div className="truncate text-[11px] text-slate-500">{s.locality}, {s.city}</div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+                                  {formatTime12Hour(s.etaTime)}
+                                  {s.etaDate !== generatedRoster.rosterDate && <span className="ml-0.5 font-semibold text-amber-700">+1d</span>}
+                                </span>
+                                {generatedRoster.routes.length > 1 && (
+                                  <select
+                                    value=""
+                                    title="Move to another route"
+                                    onChange={(e) => {
+                                      const destId = e.target.value;
+                                      if (!destId) return;
+                                      setGeneratedRoster((prev) => {
+                                        if (!prev) return prev;
+                                        const movedStop = s;
+                                        const nextRoutes = prev.routes
+                                          .map((r) => {
+                                            if (r.id === rt.id) {
+                                              const rem = r.stops.filter((x) => x.employeeId !== s.employeeId).map((x, idx) => ({ ...x, sequence: idx + 1 }));
+                                              return { ...r, stops: rem, utilizationPercent: Math.round((rem.length / Math.max(1, r.capacity)) * 100) };
+                                            }
+                                            if (r.id === destId) {
+                                              const added = [...r.stops, movedStop].map((x, idx) => ({ ...x, sequence: idx + 1 }));
+                                              const newRec = recommendCabType(added.length);
+                                              return {
+                                                ...r,
+                                                stops: added,
+                                                recommendedCabType: newRec.label,
+                                                recommendedCabCapacity: newRec.passengerSeats,
+                                                capacity: Math.max(r.capacity, newRec.passengerSeats),
+                                                utilizationPercent: Math.round((added.length / Math.max(1, Math.max(r.capacity, newRec.passengerSeats))) * 100),
+                                              };
+                                            }
+                                            return r;
+                                          })
+                                          .filter((r) => r.stops.length > 0);
+                                        return {
+                                          ...prev,
+                                          routes: nextRoutes,
+                                          assignedEmployees: nextRoutes.reduce((acc, r) => acc + r.stops.length, 0),
+                                        };
+                                      });
+                                    }}
+                                    className="w-16 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-600"
+                                  >
+                                    <option value="">Move</option>
+                                    {generatedRoster.routes
+                                      .filter((other) => other.id !== rt.id)
+                                      .map((other) => (
+                                        <option key={other.id} value={other.id}>
+                                          {other.routeLabel}
+                                        </option>
+                                      ))}
+                                  </select>
+                                )}
+                                <button
+                                  type="button"
+                                  title="Remove from route"
+                                  onClick={() => {
+                                    setGeneratedRoster((prev) => {
+                                      if (!prev) return prev;
+                                      const nextRoutes = prev.routes
+                                        .map((r) => {
+                                          if (r.id !== rt.id) return r;
+                                          const rem = r.stops.filter((x) => x.employeeId !== s.employeeId).map((x, idx) => ({ ...x, sequence: idx + 1 }));
+                                          return { ...r, stops: rem, utilizationPercent: Math.round((rem.length / Math.max(1, r.capacity)) * 100) };
+                                        })
+                                        .filter((r) => r.stops.length > 0);
+                                      return {
+                                        ...prev,
+                                        routes: nextRoutes,
+                                        assignedEmployees: nextRoutes.reduce((acc, r) => acc + r.stops.length, 0),
+                                        unassigned: [
+                                          ...prev.unassigned,
+                                          {
+                                            employeeId: s.employeeId,
+                                            employeeCode: s.employeeCode,
+                                            employeeName: s.employeeName,
+                                            city: s.city,
+                                            reasonCode: 'manually_removed',
+                                            reasonMessage: 'Removed from route manually.',
+                                          },
+                                        ],
+                                      };
+                                    });
+                                  }}
+                                  className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {generatedRoster.unassigned.length > 0 && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs">
-                      <div className="flex items-center gap-1.5 font-bold text-amber-950"><AlertTriangle className="h-4 w-4" /> Unassigned Employees ({generatedRoster.unassigned.length})</div>
-                      <ul className="mt-2 space-y-1 text-amber-900">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                          <AlertTriangle className="h-4 w-4" /> Unassigned Employees ({generatedRoster.unassigned.length}) — Allocation Report
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStep(4)}
+                          className="rounded border border-amber-400 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                          Review in Step 4
+                        </button>
+                      </div>
+                      <ul className="mt-2 max-h-[240px] overflow-y-auto divide-y divide-amber-200/70 text-amber-900">
                         {generatedRoster.unassigned.map((u) => (
-                          <li key={u.employeeId}><strong>{u.employeeName}</strong> ({u.city}) — {u.reasonMessage}</li>
+                          <li key={u.employeeId} className="flex items-start justify-between gap-2 py-1.5">
+                            <span className="min-w-0">
+                              <strong>{u.employeeName}</strong> ({u.city || 'Location pending'}) — {u.reasonMessage}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setStep(4)}
+                              className="shrink-0 rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                            >
+                              Fix
+                            </button>
+                          </li>
                         ))}
                       </ul>
                     </div>
                   )}
                 </div>
                 <div className="lg:col-span-7">
-                  <RouteMap office={selectedOffice} routes={generatedRoster.routes} selectedRouteId={selectedCabId} onSelectRoute={setSelectedCabId} heightClass="h-[520px]" />
+                  <RouteMap office={selectedOffice} routes={generatedRoster.routes} selectedRouteId={selectedCabId} onSelectRoute={setSelectedCabId} heightClass="h-[560px]" />
                 </div>
               </div>
             </div>
@@ -1967,16 +2528,16 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
         </div>
       )}
 
-      {/* Map Pin Picker Modal */}
+      {/* Map Pin Picker Modal with Explicit Confirmation */}
       {pinModalDraft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
           <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-5 shadow-xl space-y-4">
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-base font-bold text-[#0B1F3A]">Pin Location — {pinModalDraft.name}</h3>
-                <p className="text-xs text-slate-500">Search the address or click directly on the map to set the pickup point.</p>
+                <p className="text-xs text-slate-500">Search an address or click the map, then confirm before saving as Manually Verified.</p>
               </div>
-              <button onClick={() => setPinModalDraftId(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"><X className="h-5 w-5" /></button>
+              <button onClick={() => { setPendingDraftPin(null); setPinModalDraftId(null); }} className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"><X className="h-5 w-5" /></button>
             </div>
             <div className="flex gap-2">
               <input value={pinSearchQuery} onChange={(e) => setPinSearchQuery(e.target.value)} placeholder="Search address, sector, landmark, PIN..." className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs" />
@@ -1988,12 +2549,95 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               office={selectedOffice}
               pickMode
               heightClass="h-[340px]"
-              pickedCoords={typeof pinModalDraft.lat === 'number' && typeof pinModalDraft.lng === 'number' ? { lat: pinModalDraft.lat, lng: pinModalDraft.lng } : null}
-              onPickLocation={(coords) => updateDraftField(pinModalDraft.tempId, { lat: coords.lat, lng: coords.lng, geocodeStatus: 'verified', geocodeError: undefined })}
+              pickedCoords={
+                pendingDraftPin
+                  ? { lat: pendingDraftPin.lat, lng: pendingDraftPin.lng }
+                  : typeof pinModalDraft.lat === 'number' && typeof pinModalDraft.lng === 'number'
+                  ? { lat: pinModalDraft.lat, lng: pinModalDraft.lng }
+                  : null
+              }
+              onPickLocation={(coords) => {
+                setPendingDraftPin({ lat: coords.lat, lng: coords.lng });
+                apiFetch('/api/geocode/reverse', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(coords),
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((data) => {
+                    if (data?.match?.displayName) {
+                      setPendingDraftPin({ lat: coords.lat, lng: coords.lng, label: data.match.displayName });
+                    }
+                  })
+                  .catch(() => {});
+              }}
             />
-            <div className="flex justify-end">
-              <button onClick={() => setPinModalDraftId(null)} className="rounded-lg bg-[#1D4ED8] px-5 py-2 text-xs font-semibold text-white cursor-pointer">Done</button>
-            </div>
+            {pendingDraftPin ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#0B1F3A] font-mono">
+                    {pendingDraftPin.lat.toFixed(6)}, {pendingDraftPin.lng.toFixed(6)}
+                  </div>
+                  {pendingDraftPin.label && <div className="truncate text-[11px] text-slate-600">{pendingDraftPin.label}</div>}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPendingDraftPin(null)}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Cancel Pin
+                  </button>
+                  <button
+                    onClick={() => {
+                      const coords = pendingDraftPin;
+                      updateDraftField(pinModalDraft.tempId, {
+                        lat: coords.lat,
+                        lng: coords.lng,
+                        geocodeStatus: 'verified',
+                        verificationStatus: 'manually_verified',
+                        verificationReason: coords.label
+                          ? `Manually confirmed on map near ${coords.label}`
+                          : 'Manually confirmed on map.',
+                        verificationConfidence: 'high',
+                        geocodePrecision: 'manual_pin',
+                        verificationProvider: 'manual_map_pin',
+                        geocodeDisplayName: coords.label || pinModalDraft.geocodeDisplayName,
+                        geocodeError: undefined,
+                      });
+                      const dbId = savedDbIdsByTemp[pinModalDraft.tempId];
+                      if (dbId) {
+                        apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(dbId)}/verification`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
+                          body: JSON.stringify({
+                            lat: coords.lat,
+                            lng: coords.lng,
+                            verificationStatus: 'manually_verified',
+                            verificationReason: coords.label
+                              ? `Manually confirmed on map near ${coords.label}`
+                              : 'Manually confirmed on map.',
+                            verificationConfidence: 'high',
+                            geocodePrecision: 'manual_pin',
+                            verificationProvider: 'manual_map_pin',
+                            verifiedDisplayName: coords.label || '',
+                          }),
+                        }).catch(() => {});
+                      }
+                      setPendingDraftPin(null);
+                      setPinModalDraftId(null);
+                      showToast('Manual pin confirmed and saved as Manually Verified.');
+                    }}
+                    className="rounded-md bg-[#1D4ED8] px-4 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                  >
+                    Confirm Manual Pin
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex justify-end">
+                <button onClick={() => setPinModalDraftId(null)} className="rounded-lg border border-slate-300 px-5 py-2 text-xs font-semibold text-slate-700 cursor-pointer">Close</button>
+              </div>
+            )}
           </div>
         </div>
       )}

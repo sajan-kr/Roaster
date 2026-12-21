@@ -11,6 +11,7 @@ import {
 } from '../lib/firebase.ts';
 import { SUBSCRIPTION_PLANS } from '../lib/demoData.ts';
 import { TRANSLATIONS, type AppLanguage, type TranslationMap } from '../lib/i18n.ts';
+import { apiFetch as clientApiFetch, apiUrl } from '../lib/apiClient.ts';
 import type {
   AppNotification,
   AppView,
@@ -49,6 +50,13 @@ export interface VerifySavePayloadItem {
   serviceType?: 'pickup' | 'drop' | 'both';
   lat?: number;
   lng?: number;
+  verificationStatus?: EmployeeFull['verificationStatus'];
+  verificationReason?: string;
+  verificationConfidence?: 'high' | 'medium' | 'low';
+  geocodePrecision?: EmployeeFull['geocodePrecision'];
+  pinCodeStatus?: EmployeeFull['pinCodeStatus'];
+  verificationProvider?: string;
+  verifiedDisplayName?: string;
   sourceFileName?: string;
 }
 
@@ -92,6 +100,7 @@ interface AppContextValue {
   drivers: Driver[];
   vehicles: Vehicle[];
   employees: EmployeeFull[];
+  deletedEmployees: EmployeeFull[];
   rosters: Roster[];
   activeRosterId: string | null;
   setActiveRosterId: (id: string | null) => void;
@@ -139,13 +148,19 @@ interface AppContextValue {
   ) => Promise<VerifySaveResponse>;
   bulkAddEmployees: (list: EmployeeFull[]) => Promise<VerifySaveResponse>;
   deleteEmployee: (id: string) => Promise<boolean>;
+  restoreEmployee: (id: string) => Promise<boolean>;
   bulkUpdateEmployeeShift: (ids: string[], shiftId: string) => Promise<void>;
 
   saveRoster: (r: Roster) => Promise<Roster>;
+  deleteRoster: (id: string) => Promise<boolean>;
+  duplicateRoster: (id: string) => Promise<Roster | null>;
   hydratePersistedRoster: (r: Roster) => void;
   updateRosterStatus: (id: string, status: Roster['status']) => Promise<void>;
   replaceVehicleInRoster: (rosterId: string, routeId: string, newVehicleId: string) => void;
   moveEmployeeBetweenCabs: (rosterId: string, employeeId: string, fromRouteId: string, toRouteId: string) => void;
+  removeEmployeeFromRoute: (rosterId: string, routeId: string, employeeId: string) => void;
+  addEmployeeToRoute: (rosterId: string, routeId: string, employeeId: string) => void;
+  deleteRouteFromRoster: (rosterId: string, routeId: string) => void;
   reorderStopInRoute: (rosterId: string, routeId: string, employeeId: string, direction: 'up' | 'down') => void;
   updateStopPickupStatus: (rosterId: string, routeId: string, employeeId: string, status: Roster['routes'][0]['stops'][0]['pickupStatus']) => void;
   startTrip: (rosterId: string, routeId: string) => void;
@@ -195,6 +210,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [employees, setEmployees] = useState<EmployeeFull[]>([]);
+  const [deletedEmployees, setDeletedEmployees] = useState<EmployeeFull[]>([]);
   const [rosters, setRosters] = useState<Roster[]>([]);
   const [activeRosterId, setActiveRosterId] = useState<string | null>(null);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
@@ -243,7 +259,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDbLoading(true);
     setDbError(null);
     try {
-      const res = await fetch(`/api/companies/${encodeURIComponent(companyId)}/workspace`, {
+      const res = await clientApiFetch(`/api/companies/${encodeURIComponent(companyId)}/workspace`, {
         headers: { 'x-company-id': companyId },
       });
       if (!res.ok) {
@@ -257,6 +273,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDrivers(Array.isArray(data.drivers) ? data.drivers : []);
       setVehicles(Array.isArray(data.vehicles) ? data.vehicles : []);
       setEmployees(Array.isArray(data.employees) ? data.employees : []);
+      setDeletedEmployees(Array.isArray(data.deletedEmployees) ? data.deletedEmployees : []);
       const loadedRosters: Roster[] = Array.isArray(data.rosters) ? data.rosters : [];
       setRosters(loadedRosters);
       setActiveRosterId((prev) => (prev && loadedRosters.some((r) => r.id === prev) ? prev : loadedRosters[0]?.id || null));
@@ -280,7 +297,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [showToast]);
 
   const refreshWorkspace = useCallback(async (targetCompanyId?: string) => {
-    const cmpRes = await fetch('/api/companies');
+    const cmpRes = await clientApiFetch('/api/companies');
     if (cmpRes.ok) {
       const cmpData = await cmpRes.json();
       const list: Company[] = Array.isArray(cmpData.companies) ? cmpData.companies : [];
@@ -297,7 +314,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [activeCompanyId, loadWorkspace, setActiveCompanyId]);
 
   useEffect(() => {
-    fetch('/api/health')
+    clientApiFetch('/api/health')
       .then((r) => r.json())
       .then((data: IntegrationStatus) => {
         if (data && data.routingProvider) setIntegrations(data);
@@ -306,7 +323,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     (async () => {
       try {
-        const res = await fetch('/api/companies');
+        const res = await clientApiFetch('/api/companies');
         if (!res.ok) throw new Error('Failed to load companies from database.');
         const data = await res.json();
         const list: Company[] = Array.isArray(data.companies) ? data.companies : [];
@@ -378,7 +395,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const apiFetch = useCallback(
     async (url: string, options: RequestInit = {}, companyOverride?: string) => {
       const cid = companyOverride || activeCompanyId;
-      const res = await fetch(url, {
+      const res = await fetch(apiUrl(url), {
         ...options,
         headers: {
           'Content-Type': 'application/json',
@@ -644,11 +661,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const data = await apiFetch(`/api/companies/${encodeURIComponent(cid)}/employees`, {
         method: 'POST',
-        body: JSON.stringify(e),
+        body: JSON.stringify({ ...e, actorEmail }),
       }, cid);
       const saved: EmployeeFull = data.employee;
       setEmployees((prev) => (prev.some((x) => x.id === saved.id) ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev]));
-      showToast(`Saved employee "${saved.name}" to database.`);
+      if (data.addressChanged) {
+        showToast(`Updated "${saved.name}". Address history saved & verification refreshed.`, 'info');
+      } else {
+        showToast(`Saved employee "${saved.name}" to database.`);
+      }
       return { ok: true, employee: saved };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save employee.';
@@ -663,7 +684,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     records: VerifySavePayloadItem[],
     allowUpdateExisting = false
   ): Promise<VerifySaveResponse> => {
-    const res = await fetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/verify-save`, {
+    const res = await clientApiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/verify-save`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -734,14 +755,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteEmployee = async (id: string): Promise<boolean> => {
     try {
-      await apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(id)}`, {
+      const target = employees.find((x) => x.id === id);
+      const data = await apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(id)}?actorEmail=${encodeURIComponent(actorEmail)}`, {
         method: 'DELETE',
       });
       setEmployees((prev) => prev.filter((x) => x.id !== id));
-      showToast('Employee deleted from database.');
+      if (target) {
+        setDeletedEmployees((prev) => [{ ...target, status: 'inactive', isDeleted: true, deletedAt: new Date().toISOString() }, ...prev]);
+      }
+      if (Array.isArray(data.affectedRosters) && data.affectedRosters.length > 0) {
+        await loadWorkspace(activeCompanyId);
+        showToast(`Employee moved to Deleted and removed from ${data.affectedRosters.length} active roster(s).`, 'info');
+      } else {
+        showToast('Employee moved to Deleted (can be restored anytime).');
+      }
       return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete employee.', 'error');
+      return false;
+    }
+  };
+
+  const restoreEmployee = async (id: string): Promise<boolean> => {
+    try {
+      const data = await apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(id)}/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ actorEmail }),
+      });
+      const restored: EmployeeFull = data.employee;
+      setDeletedEmployees((prev) => prev.filter((x) => x.id !== id));
+      setEmployees((prev) => [restored, ...prev.filter((x) => x.id !== id)]);
+      showToast(`Restored "${restored.name}" as active employee.`);
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to restore employee.', 'error');
       return false;
     }
   };
@@ -806,18 +853,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Roster marked ${status}.`);
   };
 
+  const deleteRoster = async (id: string): Promise<boolean> => {
+    try {
+      await apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/rosters/${encodeURIComponent(id)}?actorEmail=${encodeURIComponent(actorEmail)}`, {
+        method: 'DELETE',
+      });
+      setRosters((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        if (activeRosterId === id) setActiveRosterId(next[0]?.id || null);
+        return next;
+      });
+      showToast('Roster deleted.');
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete roster.', 'error');
+      return false;
+    }
+  };
+
+  const duplicateRoster = async (id: string): Promise<Roster | null> => {
+    const src = rosters.find((r) => r.id === id);
+    if (!src) return null;
+    const now = new Date().toISOString();
+    const newId = `roster-${Date.now()}`;
+    const copy: Roster = {
+      ...src,
+      id: newId,
+      status: 'draft',
+      approvedBy: undefined,
+      lockedAt: undefined,
+      createdAt: now,
+      updatedAt: now,
+      routes: src.routes.map((rt, idx) => ({
+        ...rt,
+        id: `${newId}-cab-${idx + 1}`,
+        tripStatus: 'scheduled',
+        stops: rt.stops.map((s) => ({ ...s, pickupStatus: 'pending' })),
+      })),
+    };
+    return await saveRoster(copy);
+  };
+
   const replaceVehicleInRoster = (rosterId: string, routeId: string, newVehicleId: string) => {
     const newVeh = vehicles.find((v) => v.id === newVehicleId);
     if (!newVeh) return;
-    const newDriver = drivers.find((d) => d.id === newVeh.assignedDriverId) || drivers.find((d) => d.vendorId === newVeh.vendorId);
+    if (!newVeh.available || newVeh.status !== 'active') {
+      showToast(`Cannot assign ${newVeh.vehicleNumber}: vehicle is unavailable or in ${newVeh.status}.`, 'error');
+      return;
+    }
+    const passengerSeats = newVeh.includesDriverInCapacity ? Math.max(1, newVeh.capacity - 1) : newVeh.capacity;
+    const newDriver =
+      drivers.find((d) => d.id === newVeh.assignedDriverId) ||
+      drivers.find((d) => d.vendorId === newVeh.vendorId);
     const newVendor = vendors.find((v) => v.id === newVeh.vendorId);
 
     setRosters((prev) =>
       prev.map((r) => {
         if (r.id !== rosterId) return r;
         const target = r.routes.find((rt) => rt.id === routeId);
-        if (target && newVeh.capacity < target.stops.length) {
-          showToast(`Cannot replace: ${newVeh.vehicleNumber} seats ${newVeh.capacity}, route has ${target.stops.length} passengers.`, 'error');
+        if (target && passengerSeats < target.stops.length) {
+          showToast(`Cannot replace: ${newVeh.vehicleNumber} has ${passengerSeats} passenger seats, route has ${target.stops.length} passengers.`, 'error');
           return r;
         }
         const updated: Roster = {
@@ -830,18 +925,149 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               vehicleId: newVeh.id,
               vehicleNumber: newVeh.vehicleNumber,
               vehicleType: newVeh.vehicleType,
-              capacity: newVeh.capacity,
+              capacity: passengerSeats,
               vendorId: newVeh.vendorId,
               vendorName: newVendor?.name || rt.vendorName,
               driverId: newDriver?.id || rt.driverId,
-              driverName: newDriver?.name || rt.driverName,
-              driverPhone: newDriver?.phone || rt.driverPhone,
-              utilizationPercent: Math.round((rt.stops.length / Math.max(1, newVeh.capacity)) * 100),
+              driverName: newVeh.driverName || newDriver?.name || rt.driverName,
+              driverPhone: newVeh.driverMobile || newDriver?.phone || rt.driverPhone,
+              utilizationPercent: Math.round((rt.stops.length / Math.max(1, passengerSeats)) * 100),
             };
           }),
         };
         persistRosterUpdate(updated);
-        showToast(`Replaced vehicle with ${newVeh.vehicleNumber} and saved.`);
+        showToast(`Replaced vehicle with ${newVeh.vehicleNumber} (${passengerSeats} passenger seats).`);
+        return updated;
+      })
+    );
+  };
+
+  const removeEmployeeFromRoute = (rosterId: string, routeId: string, employeeId: string) => {
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        const rt = r.routes.find((x) => x.id === routeId);
+        const stop = rt?.stops.find((s) => s.employeeId === employeeId);
+        if (!rt || !stop) return r;
+        const nextRoutes = r.routes
+          .map((x) => {
+            if (x.id !== routeId) return x;
+            const stops = x.stops.filter((s) => s.employeeId !== employeeId).map((s, i) => ({ ...s, sequence: i + 1 }));
+            return { ...x, stops, utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100) };
+          })
+          .filter((x) => x.stops.length > 0);
+        const alreadyUn = r.unassigned.some((u) => u.employeeId === employeeId);
+        const unassigned = alreadyUn
+          ? r.unassigned
+          : [
+              ...r.unassigned,
+              {
+                employeeId: stop.employeeId,
+                employeeCode: stop.employeeCode,
+                employeeName: stop.employeeName,
+                city: stop.city,
+                reasonCode: 'manually_removed' as const,
+                reasonMessage: `Manually removed from ${rt.routeLabel}.`,
+              },
+            ];
+        const updated: Roster = {
+          ...r,
+          routes: nextRoutes,
+          unassigned,
+          assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
+          updatedAt: new Date().toISOString(),
+        };
+        persistRosterUpdate(updated);
+        showToast(`Removed ${stop.employeeName} from ${rt.routeLabel}.`, 'info');
+        return updated;
+      })
+    );
+  };
+
+  const addEmployeeToRoute = (rosterId: string, routeId: string, employeeId: string) => {
+    const emp = employees.find((e) => e.id === employeeId);
+    if (!emp) return;
+    if (typeof emp.lat !== 'number' || typeof emp.lng !== 'number') {
+      showToast(`${emp.name} has no coordinates yet. Verify address first.`, 'error');
+      return;
+    }
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        if (r.routes.some((rt) => rt.stops.some((s) => s.employeeId === employeeId))) {
+          showToast(`${emp.name} is already assigned to an active route in this roster.`, 'error');
+          return r;
+        }
+        const rt = r.routes.find((x) => x.id === routeId);
+        if (!rt) return r;
+        if (rt.stops.length >= rt.capacity) {
+          showToast(`${rt.routeLabel} is full (${rt.stops.length}/${rt.capacity} passenger seats).`, 'error');
+          return r;
+        }
+        const newStop = {
+          sequence: rt.stops.length + 1,
+          employeeId: emp.id,
+          employeeCode: emp.employeeCode,
+          employeeName: emp.name,
+          locality: emp.locality || emp.address?.addressLine || emp.city,
+          city: emp.city,
+          lat: emp.lat!,
+          lng: emp.lng!,
+          etaTime: rt.officeArrivalTime,
+          etaDate: rt.officeArrivalDate,
+          legDistanceKm: 0,
+          legDurationMin: 0,
+          cumulativeRideMin: 0,
+          directDurationMin: 0,
+          detourRatio: 1,
+          pickupStatus: 'pending' as const,
+        };
+        const nextRoutes = r.routes.map((x) => {
+          if (x.id !== routeId) return x;
+          const stops = [...x.stops, newStop];
+          return { ...x, stops, utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100) };
+        });
+        const updated: Roster = {
+          ...r,
+          routes: nextRoutes,
+          unassigned: r.unassigned.filter((u) => u.employeeId !== employeeId),
+          assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
+          updatedAt: new Date().toISOString(),
+        };
+        persistRosterUpdate(updated);
+        showToast(`Added ${emp.name} to ${rt.routeLabel}. Click Recalculate for updated road times.`);
+        return updated;
+      })
+    );
+  };
+
+  const deleteRouteFromRoster = (rosterId: string, routeId: string) => {
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        const rt = r.routes.find((x) => x.id === routeId);
+        if (!rt) return r;
+        const nextRoutes = r.routes.filter((x) => x.id !== routeId);
+        const movedToUn = rt.stops.map((s) => ({
+          employeeId: s.employeeId,
+          employeeCode: s.employeeCode,
+          employeeName: s.employeeName,
+          city: s.city,
+          reasonCode: 'manually_removed' as const,
+          reasonMessage: `Route ${rt.routeLabel} was deleted.`,
+        }));
+        const existingUnIds = new Set(r.unassigned.map((u) => u.employeeId));
+        const updated: Roster = {
+          ...r,
+          routes: nextRoutes,
+          unassigned: [...r.unassigned, ...movedToUn.filter((u) => !existingUnIds.has(u.employeeId))],
+          assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
+          totalDistanceKm: Number(nextRoutes.reduce((acc, x) => acc + x.totalDistanceKm, 0).toFixed(2)),
+          totalDurationMin: Math.round(nextRoutes.reduce((acc, x) => acc + x.totalDurationMin, 0)),
+          updatedAt: new Date().toISOString(),
+        };
+        persistRosterUpdate(updated);
+        showToast(`Deleted route ${rt.routeLabel}. ${rt.stops.length} employee(s) moved to Unassigned.`, 'info');
         return updated;
       })
     );
@@ -1024,7 +1250,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteDocumentUpload = (id: string) => {
     setDocumentUploads((prev) => prev.filter((d) => d.id !== id));
-    fetch(`/api/uploads/${encodeURIComponent(activeCompanyId)}/${encodeURIComponent(id)}?companyId=${encodeURIComponent(activeCompanyId)}`, {
+    clientApiFetch(`/api/uploads/${encodeURIComponent(activeCompanyId)}/${encodeURIComponent(id)}?companyId=${encodeURIComponent(activeCompanyId)}`, {
       method: 'DELETE',
       headers: { 'x-company-id': activeCompanyId },
     }).catch(() => {});
@@ -1085,6 +1311,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         drivers,
         vehicles,
         employees,
+        deletedEmployees,
         rosters,
         activeRosterId,
         setActiveRosterId,
@@ -1121,12 +1348,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveVerifiedEmployees,
         bulkAddEmployees,
         deleteEmployee,
+        restoreEmployee,
         bulkUpdateEmployeeShift,
         saveRoster,
+        deleteRoster,
+        duplicateRoster,
         hydratePersistedRoster,
         updateRosterStatus,
         replaceVehicleInRoster,
         moveEmployeeBetweenCabs,
+        removeEmployeeFromRoute,
+        addEmployeeToRoute,
+        deleteRouteFromRoster,
         reorderStopInRoute,
         updateStopPickupStatus,
         startTrip,

@@ -60,6 +60,13 @@ export interface Company {
 }
 
 export type LocationVerificationStatus = 'verified' | 'needs_review' | 'failed';
+export type EmployeeVerificationStatus =
+  | 'auto_verified'
+  | 'manually_verified'
+  | 'approximate'
+  | 'needs_review'
+  | 'failed';
+export type GeocodePrecision = 'rooftop' | 'street' | 'locality' | 'city' | 'pin' | 'manual_pin' | 'unknown';
 export type PinCodeStatus = 'verified' | 'verification_required' | 'missing';
 
 export interface Office {
@@ -112,11 +119,22 @@ export interface Employee {
   lat?: number;
   lng?: number;
   geocodeStatus: GeocodeStatus;
+  verificationStatus?: EmployeeVerificationStatus;
+  verificationReason?: string;
+  verificationConfidence?: 'high' | 'medium' | 'low';
+  geocodePrecision?: GeocodePrecision;
   pinCodeStatus?: PinCodeStatus;
   verificationProvider?: string;
   verifiedDisplayName?: string;
   verifiedAt?: string;
   preferredPickupWindow?: string;
+  pickupTime?: string;
+  dropTime?: string;
+  gender?: 'male' | 'female' | 'other' | '';
+  department?: string;
+  specialInstructions?: string;
+  deletedAt?: string;
+  isDeleted?: boolean;
   isDemoData?: boolean;
 }
 
@@ -128,12 +146,31 @@ export interface EmployeeAddress {
   email: string;
   addressLine: string;
   houseNumber?: string;
+  buildingName?: string;
   street?: string;
   sector?: string;
   district?: string;
   city: string;
   state: string;
   pinCode: string;
+}
+
+export interface EmployeeAddressHistory {
+  id: string;
+  companyId: string;
+  employeeId: string;
+  oldAddress: string;
+  newAddress: string;
+  oldCity: string;
+  newCity: string;
+  oldPinCode: string;
+  newPinCode: string;
+  oldLat?: number;
+  oldLng?: number;
+  oldVerificationStatus?: string;
+  changedBy: string;
+  changedAt: string;
+  reason?: string;
 }
 
 export interface EmployeeFull extends Employee {
@@ -154,10 +191,15 @@ export interface Vehicle {
   id: string;
   companyId: string;
   vehicleNumber: string;
+  vehicleModel?: string;
   vehicleType: string;
-  capacity: number;
+  capacity: number; // configured seat count
+  includesDriverInCapacity?: boolean; // false = capacity is passenger seats only; true = driver takes 1 seat
   vendorId: string;
   assignedDriverId?: string;
+  driverName?: string;
+  driverMobile?: string;
+  assignedShiftId?: string;
   available: boolean;
   status: 'active' | 'maintenance' | 'inactive';
 }
@@ -196,14 +238,22 @@ export interface RouteStop {
   mobileMasked?: string;
 }
 
+export type CabCategoryName = 'Sedan' | 'SUV' | 'Tempo Traveller';
+export type CabAssignmentMode = 'fleet_vehicle' | 'cab_type_only' | 'unassigned';
+
 export interface CabRoute {
   id: string;
   routeLabel: string;
+  routeName?: string;
   color: string;
   vehicleId: string;
   vehicleNumber: string;
   vehicleType: string;
   capacity: number;
+  recommendedCabType?: CabCategoryName;
+  recommendedCabCapacity?: number;
+  cabAssignmentMode?: CabAssignmentMode;
+  approximateStopCount?: number;
   vendorId: string;
   vendorName: string;
   driverId: string;
@@ -233,7 +283,15 @@ export interface UnassignedEmployee {
     | 'exceeds_max_ride_duration'
     | 'exceeds_fleet_capacity'
     | 'exceeds_max_detour'
-    | 'outside_pickup_window';
+    | 'outside_pickup_window'
+    | 'manually_removed'
+    | 'no_available_vehicle'
+    | 'inactive'
+    | 'outside_service_area'
+    | 'search_failed'
+    | 'missing_coordinates'
+    | 'approximate_excluded'
+    | 'needs_review';
   reasonMessage: string;
 }
 
@@ -404,6 +462,10 @@ export interface ExtractedEmployeeDraft {
   lat?: number;
   lng?: number;
   geocodeStatus?: GeocodeStatus;
+  verificationStatus?: EmployeeVerificationStatus;
+  verificationReason?: string;
+  verificationConfidence?: 'high' | 'medium' | 'low';
+  geocodePrecision?: GeocodePrecision;
   geocodeDisplayName?: string;
   geocodeError?: string;
   pinCodeStatus?: PinCodeStatus;
@@ -437,6 +499,8 @@ export type AppView =
   | 'dashboard'
   | 'create_roster'
   | 'employees'
+  | 'add_employee'
+  | 'address_verification'
   | 'import'
   | 'smart_upload'
   | 'offices'

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { formatTime12Hour } from '../../lib/i18n.ts';
+import { isStrictVerifiedStatus, resolveEmployeeVerificationStatus } from '../../lib/locationStatus.ts';
 
 export const DashboardView: React.FC = () => {
   const {
@@ -28,9 +29,11 @@ export const DashboardView: React.FC = () => {
   } = useApp();
 
   const readyEmployees = employees.filter(
-    (e) => e.geocodeStatus === 'verified' && typeof e.lat === 'number' && typeof e.lng === 'number'
+    (e) => e.status === 'active' && isStrictVerifiedStatus(resolveEmployeeVerificationStatus(e))
   );
-  const needsAddressCheck = employees.filter((e) => e.geocodeStatus !== 'verified');
+  const needsAddressCheck = employees.filter(
+    (e) => !isStrictVerifiedStatus(resolveEmployeeVerificationStatus(e))
+  );
   const pendingApprovals = rosters.filter((r) => r.status === 'draft').length;
 
   const estimatedVehiclesNeeded = activeRoster
@@ -54,11 +57,11 @@ export const DashboardView: React.FC = () => {
     {
       label: "Ready for Today's Roster",
       value: readyEmployees.length,
-      helper: 'Address & map pin verified',
+      helper: 'Strictly verified & active',
       icon: CheckCircle2,
       tone: 'text-emerald-700',
       bg: 'bg-emerald-50',
-      onClick: () => setView('employees'),
+      onClick: () => setView('address_verification'),
     },
     {
       label: 'Total Vehicles Required',
@@ -67,7 +70,7 @@ export const DashboardView: React.FC = () => {
       icon: Car,
       tone: 'text-[#1D4ED8]',
       bg: 'bg-blue-50',
-      onClick: () => setView('fleet'),
+      onClick: () => setView('vehicles'),
     },
     {
       label: 'Routes Generated',
@@ -85,7 +88,7 @@ export const DashboardView: React.FC = () => {
       icon: AlertTriangle,
       tone: needsAddressCheck.length > 0 ? 'text-amber-700' : 'text-emerald-700',
       bg: needsAddressCheck.length > 0 ? 'bg-amber-50' : 'bg-emerald-50',
-      onClick: () => setView('employees'),
+      onClick: () => setView('address_verification'),
     },
     {
       label: 'Pending Roster Approvals',

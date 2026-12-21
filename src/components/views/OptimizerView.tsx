@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, Check, Route as RouteIcon } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
+import { apiFetch } from '../../lib/apiClient.ts';
 import type {
   OptimizationConstraints,
   OptimizationWeights,
@@ -80,7 +81,7 @@ export const OptimizerView: React.FC = () => {
     setSelectedRouteId(null);
 
     try {
-      const res = await fetch('/api/optimize', {
+      const res = await apiFetch('/api/optimize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -132,15 +132,36 @@ export const RouteMap: React.FC<RouteMapProps> = ({
       for (const emp of employees) {
         if (typeof emp.lat !== 'number' || typeof emp.lng !== 'number') continue;
         bounds.push([emp.lat, emp.lng]);
+        const vStatus = emp.verificationStatus || (emp.geocodeStatus === 'verified' ? 'auto_verified' : emp.geocodeStatus === 'invalid' ? 'failed' : 'needs_review');
+        const fillColor =
+          vStatus === 'auto_verified'
+            ? '#059669'
+            : vStatus === 'manually_verified'
+            ? '#1D4ED8'
+            : vStatus === 'approximate'
+            ? '#D97706'
+            : vStatus === 'failed'
+            ? '#DC2626'
+            : '#EA580C';
+        const statusText =
+          vStatus === 'auto_verified'
+            ? 'Automatically Verified'
+            : vStatus === 'manually_verified'
+            ? 'Manually Verified'
+            : vStatus === 'approximate'
+            ? 'Approximate Location'
+            : vStatus === 'failed'
+            ? 'Failed Geocoding'
+            : 'Needs Verification';
         const dot = L.circleMarker([emp.lat, emp.lng], {
           radius: 6,
-          fillColor: emp.geocodeStatus === 'verified' ? '#0B1F3A' : '#D97706',
+          fillColor,
           color: '#FFFFFF',
           weight: 1.5,
-          fillOpacity: 0.9,
+          fillOpacity: 0.92,
         });
         dot.bindPopup(
-          `<div style="font-size:12px;"><strong>${emp.name}</strong> (${emp.employeeCode})<br/>${emp.locality || emp.city}, ${emp.city}<br/>Status: ${emp.geocodeStatus}</div>`
+          `<div style="font-size:12px;"><strong>${emp.name}</strong> (${emp.employeeCode})<br/>${emp.locality || emp.city}, ${emp.city}<br/>Status: <strong>${statusText}</strong><br/><span style="color:#64748B;">${emp.lat.toFixed(5)}, ${emp.lng.toFixed(5)}</span></div>`
         );
         dot.addTo(group);
       }

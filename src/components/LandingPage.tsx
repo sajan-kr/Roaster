@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { AuthModal } from './AuthModal.tsx';
+import heroFleetImg from '../assets/images/smartcab_hero_fleet_1797618339198.jpg';
+import cityCorridorImg from '../assets/images/smartcab_city_corridor_1797618337760.jpg';
+import morningPickupImg from '../assets/images/smartcab_morning_pickup_1797618339605.jpg';
 
 export const LandingPage: React.FC = () => {
   const { plans, enterDemoRole, setView, signInGoogle, user } = useApp();
@@ -101,7 +104,7 @@ export const LandingPage: React.FC = () => {
             <div className="lg:col-span-6">
               <div className="relative h-full min-h-[300px] overflow-hidden rounded-lg border border-white/10 bg-[#122B4E]">
                 <img
-                  src="/src/assets/images/smartcab_hero_fleet_1797618339198.jpg"
+                  src={heroFleetImg}
                   alt="Corporate sedans arriving at a modern campus lobby at dusk"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
@@ -142,7 +145,7 @@ export const LandingPage: React.FC = () => {
             <div className="lg:col-span-6">
               <div className="overflow-hidden rounded-lg border border-slate-200 bg-[#0B1F3A]">
                 <img
-                  src="/src/assets/images/smartcab_city_corridor_1797618337760.jpg"
+                  src={cityCorridorImg}
                   alt="Aerial view of modern arterial highway interchange at dusk"
                   referrerPolicy="no-referrer"
                   className="aspect-[4/3] w-full object-cover"
@@ -358,7 +361,7 @@ export const LandingPage: React.FC = () => {
             <div className="lg:col-span-6">
               <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
                 <img
-                  src="/src/assets/images/smartcab_morning_pickup_1797618339605.jpg"
+                  src={morningPickupImg}
                   alt="Corporate employee boarding a clean morning shuttle sedan"
                   referrerPolicy="no-referrer"
                   className="aspect-[4/3] w-full object-cover"

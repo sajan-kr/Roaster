@@ -10,6 +10,7 @@ import { DashboardView } from './components/views/DashboardView.tsx';
 import { CreateRosterView } from './components/views/CreateRosterView.tsx';
 import { SuperAdminView } from './components/views/SuperAdminView.tsx';
 import { EmployeesView } from './components/views/EmployeesView.tsx';
+import { AddressVerificationView } from './components/views/AddressVerificationView.tsx';
 import {
   FleetHubView,
   RoutesAndMapView,
@@ -79,22 +80,26 @@ const AppRouter: React.FC = () => {
       case 'optimizer':
         return <CreateRosterView initialInputTab="manual" />;
       case 'employees':
-        return <EmployeesView />;
+        return <EmployeesView key="employees" />;
+      case 'add_employee':
+        return <EmployeesView key="add_employee" initialAddOpen />;
+      case 'address_verification':
+        return <AddressVerificationView />;
       case 'map':
       case 'roster':
         return <RoutesAndMapView />;
       case 'fleet':
       case 'vehicles':
-        return <FleetHubView initialTab="vehicles" />;
+        return <FleetHubView key="vehicles" initialTab="vehicles" />;
       case 'drivers':
-        return <FleetHubView initialTab="drivers" />;
+        return <FleetHubView key="drivers" initialTab="drivers" />;
       case 'vendors':
-        return <FleetHubView initialTab="vendors" />;
+        return <FleetHubView key="vendors" initialTab="vendors" />;
       case 'schedule':
       case 'shifts':
-        return <ShiftScheduleHubView initialTab="shifts" />;
+        return <ShiftScheduleHubView key="shifts" initialTab="shifts" />;
       case 'offices':
-        return <ShiftScheduleHubView initialTab="offices" />;
+        return <ShiftScheduleHubView key="offices" initialTab="offices" />;
       case 'employee_portal':
         return <EmployeePortalView />;
       case 'driver_portal':

@@ -11,6 +11,7 @@ import type {
   Complaint,
   DocumentUploadRecord,
   Driver,
+  EmployeeAddressHistory,
   EmployeeFull,
   ExtractedEmployeeDraft,
   Office,
@@ -376,6 +377,25 @@ function runSchema() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_audit_company ON audit_logs(company_id);
+
+    CREATE TABLE IF NOT EXISTS employee_address_history (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      old_address TEXT NOT NULL DEFAULT '',
+      new_address TEXT NOT NULL DEFAULT '',
+      old_city TEXT NOT NULL DEFAULT '',
+      new_city TEXT NOT NULL DEFAULT '',
+      old_pin_code TEXT NOT NULL DEFAULT '',
+      new_pin_code TEXT NOT NULL DEFAULT '',
+      old_lat REAL,
+      old_lng REAL,
+      old_verification_status TEXT NOT NULL DEFAULT '',
+      changed_by TEXT NOT NULL DEFAULT 'admin',
+      reason TEXT NOT NULL DEFAULT '',
+      changed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_emp_addr_hist_emp ON employee_address_history(company_id, employee_id);
   `);
 }
 
@@ -501,9 +521,31 @@ function runMigrations() {
   ensureColumn('offices', 'verified_at', 'TEXT');
 
   ensureColumn('employees', 'pin_code_status', "TEXT NOT NULL DEFAULT 'missing'");
+  ensureColumn('employees', 'verification_status', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'verification_reason', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'verification_confidence', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'geocode_precision', "TEXT NOT NULL DEFAULT 'unknown'");
   ensureColumn('employees', 'verification_provider', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'verified_display_name', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'verified_at', 'TEXT');
+  ensureColumn('employees', 'building_name', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'pickup_time', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'drop_time', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'gender', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'department', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'special_instructions', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'deleted_at', 'TEXT');
+
+  ensureColumn('vehicles', 'vehicle_model', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('vehicles', 'includes_driver_in_capacity', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('vehicles', 'driver_name', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('vehicles', 'driver_mobile', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('vehicles', 'assigned_shift_id', "TEXT NOT NULL DEFAULT ''");
+
+  ensureColumn('cab_routes', 'route_name', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('cab_routes', 'recommended_cab_type', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('cab_routes', 'recommended_cab_capacity', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'cab_assignment_mode', "TEXT NOT NULL DEFAULT ''");
 
   // Upgrade the legacy initial Canary Yellow office row ONLY if it still carries the old default label
   const existingHq = db
@@ -647,10 +689,15 @@ function mapVehicle(r: Record<string, unknown>): Vehicle {
     id: String(r.id),
     companyId: String(r.company_id),
     vehicleNumber: String(r.vehicle_number),
+    vehicleModel: String(r.vehicle_model || ''),
     vehicleType: String(r.vehicle_type),
     capacity: Number(r.capacity),
+    includesDriverInCapacity: Boolean(r.includes_driver_in_capacity),
     vendorId: String(r.vendor_id || ''),
     assignedDriverId: r.assigned_driver_id ? String(r.assigned_driver_id) : undefined,
+    driverName: String(r.driver_name || ''),
+    driverMobile: String(r.driver_mobile || ''),
+    assignedShiftId: String(r.assigned_shift_id || ''),
     available: Boolean(r.available),
     status: r.status as Vehicle['status'],
   };
@@ -674,11 +721,30 @@ function mapEmployee(r: Record<string, unknown>): EmployeeFull {
     lat: r.lat === null || r.lat === undefined ? undefined : Number(r.lat),
     lng: r.lng === null || r.lng === undefined ? undefined : Number(r.lng),
     geocodeStatus: r.geocode_status as EmployeeFull['geocodeStatus'],
+    verificationStatus: (
+      r.verification_status
+        ? String(r.verification_status)
+        : r.geocode_status === 'verified'
+        ? 'auto_verified'
+        : r.geocode_status === 'invalid'
+        ? 'failed'
+        : 'needs_review'
+    ) as EmployeeFull['verificationStatus'],
+    verificationReason: String(r.verification_reason || ''),
+    verificationConfidence: (r.verification_confidence ? String(r.verification_confidence) : undefined) as EmployeeFull['verificationConfidence'],
+    geocodePrecision: (String(r.geocode_precision || 'unknown') as EmployeeFull['geocodePrecision']),
     pinCodeStatus: (r.pin_code_status as EmployeeFull['pinCodeStatus']) || (r.pin_code ? 'verified' : 'missing'),
     verificationProvider: String(r.verification_provider || ''),
     verifiedDisplayName: String(r.verified_display_name || ''),
     verifiedAt: r.verified_at ? String(r.verified_at) : undefined,
     preferredPickupWindow: r.preferred_pickup_window ? String(r.preferred_pickup_window) : undefined,
+    pickupTime: String(r.pickup_time || ''),
+    dropTime: String(r.drop_time || ''),
+    gender: (String(r.gender || '') as EmployeeFull['gender']),
+    department: String(r.department || ''),
+    specialInstructions: String(r.special_instructions || ''),
+    deletedAt: r.deleted_at ? String(r.deleted_at) : undefined,
+    isDeleted: Boolean(r.deleted_at),
     address: {
       employeeId: id,
       companyId,
@@ -687,6 +753,7 @@ function mapEmployee(r: Record<string, unknown>): EmployeeFull {
       email: String(r.email || ''),
       addressLine: String(r.address_line || ''),
       houseNumber: String(r.house_number || ''),
+      buildingName: String(r.building_name || ''),
       street: String(r.street || ''),
       sector: String(r.sector || ''),
       district: String(r.district || ''),
@@ -719,11 +786,15 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
     return {
       id: routeId,
       routeLabel: String(rt.route_label),
+      routeName: rt.route_name ? String(rt.route_name) : undefined,
       color: String(rt.color),
       vehicleId: String(rt.vehicle_id),
       vehicleNumber: String(rt.vehicle_number),
       vehicleType: String(rt.vehicle_type),
       capacity: Number(rt.capacity),
+      recommendedCabType: rt.recommended_cab_type ? (String(rt.recommended_cab_type) as CabRoute['recommendedCabType']) : undefined,
+      recommendedCabCapacity: Number(rt.recommended_cab_capacity) > 0 ? Number(rt.recommended_cab_capacity) : undefined,
+      cabAssignmentMode: rt.cab_assignment_mode ? (String(rt.cab_assignment_mode) as CabRoute['cabAssignmentMode']) : undefined,
       vendorId: String(rt.vendor_id),
       vendorName: String(rt.vendor_name),
       driverId: String(rt.driver_id),
@@ -907,7 +978,9 @@ export function getCompanyWorkspace(companyId: string) {
   const vendors = (db.prepare('SELECT * FROM vendors WHERE company_id = ? ORDER BY created_at ASC').all(companyId) as Record<string, unknown>[]).map(mapVendor);
   const drivers = (db.prepare('SELECT * FROM drivers WHERE company_id = ? ORDER BY created_at ASC').all(companyId) as Record<string, unknown>[]).map(mapDriver);
   const vehicles = (db.prepare('SELECT * FROM vehicles WHERE company_id = ? ORDER BY created_at ASC').all(companyId) as Record<string, unknown>[]).map(mapVehicle);
-  const employees = (db.prepare('SELECT * FROM employees WHERE company_id = ? ORDER BY created_at DESC').all(companyId) as Record<string, unknown>[]).map(mapEmployee);
+  const allEmpRows = db.prepare('SELECT * FROM employees WHERE company_id = ? ORDER BY created_at DESC').all(companyId) as Record<string, unknown>[];
+  const employees = allEmpRows.filter((e) => !e.deleted_at).map(mapEmployee);
+  const deletedEmployees = allEmpRows.filter((e) => Boolean(e.deleted_at)).map(mapEmployee);
   const rosterRows = db.prepare('SELECT * FROM rosters WHERE company_id = ? ORDER BY created_at DESC LIMIT 50').all(companyId) as Record<string, unknown>[];
   const rosters = rosterRows.map(mapRosterWithRoutes);
   const complaints = (db.prepare('SELECT * FROM complaints WHERE company_id = ? ORDER BY created_at DESC LIMIT 100').all(companyId) as Record<string, unknown>[]).map(
@@ -975,6 +1048,7 @@ export function getCompanyWorkspace(companyId: string) {
     drivers,
     vehicles,
     employees,
+    deletedEmployees,
     rosters,
     complaints,
     notifications,
@@ -1128,14 +1202,57 @@ export function upsertVehicleDb(companyId: string, v: Vehicle): Vehicle {
   const now = new Date().toISOString();
   const id = v.id || `veh-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const exists = db.prepare('SELECT id FROM vehicles WHERE id = ? AND company_id = ?').get(id, companyId);
+  const cap = Math.max(1, Math.min(60, Number(v.capacity) || 4));
+  const includesDriver = v.includesDriverInCapacity ? 1 : 0;
   if (exists) {
-    db.prepare('UPDATE vehicles SET vehicle_number=?, vehicle_type=?, capacity=?, vendor_id=?, assigned_driver_id=?, available=?, status=? WHERE id=? AND company_id=?')
-      .run(v.vehicleNumber.trim().toUpperCase(), v.vehicleType.trim(), Number(v.capacity), v.vendorId || '', v.assignedDriverId || null, v.available ? 1 : 0, v.status || 'active', id, companyId);
+    db.prepare(`
+      UPDATE vehicles SET
+        vehicle_number=?, vehicle_model=?, vehicle_type=?, capacity=?, includes_driver_in_capacity=?,
+        vendor_id=?, assigned_driver_id=?, driver_name=?, driver_mobile=?, assigned_shift_id=?,
+        available=?, status=?
+      WHERE id=? AND company_id=?
+    `).run(
+      v.vehicleNumber.trim().toUpperCase(),
+      (v.vehicleModel || '').trim(),
+      v.vehicleType.trim(),
+      cap,
+      includesDriver,
+      v.vendorId || '',
+      v.assignedDriverId || null,
+      (v.driverName || '').trim(),
+      (v.driverMobile || '').trim(),
+      (v.assignedShiftId || '').trim(),
+      v.available ? 1 : 0,
+      v.status || 'active',
+      id,
+      companyId
+    );
   } else {
-    db.prepare('INSERT INTO vehicles (id, company_id, vehicle_number, vehicle_type, capacity, vendor_id, assigned_driver_id, available, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(id, companyId, v.vehicleNumber.trim().toUpperCase(), v.vehicleType.trim(), Number(v.capacity), v.vendorId || '', v.assignedDriverId || null, v.available ? 1 : 0, v.status || 'active', now);
+    db.prepare(`
+      INSERT INTO vehicles (
+        id, company_id, vehicle_number, vehicle_model, vehicle_type, capacity, includes_driver_in_capacity,
+        vendor_id, assigned_driver_id, driver_name, driver_mobile, assigned_shift_id,
+        available, status, created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      id,
+      companyId,
+      v.vehicleNumber.trim().toUpperCase(),
+      (v.vehicleModel || '').trim(),
+      v.vehicleType.trim(),
+      cap,
+      includesDriver,
+      v.vendorId || '',
+      v.assignedDriverId || null,
+      (v.driverName || '').trim(),
+      (v.driverMobile || '').trim(),
+      (v.assignedShiftId || '').trim(),
+      v.available ? 1 : 0,
+      v.status || 'active',
+      now
+    );
   }
-  logAudit(companyId, 'admin', 'vehicle.saved', v.vehicleNumber.trim().toUpperCase());
+  logAudit(companyId, 'admin', 'vehicle.saved', v.vehicleNumber.trim().toUpperCase(), `${v.vehicleType} · ${cap} seats`);
   return mapVehicle(db.prepare('SELECT * FROM vehicles WHERE id = ?').get(id) as Record<string, unknown>);
 }
 
@@ -1143,51 +1260,154 @@ export function deleteVehicleDb(companyId: string, id: string): boolean {
   return db.prepare('DELETE FROM vehicles WHERE id = ? AND company_id = ?').run(id, companyId).changes > 0;
 }
 
-export function upsertEmployeeDb(companyId: string, emp: EmployeeFull): { ok: true; employee: EmployeeFull } | { ok: false; error: string } {
+export function upsertEmployeeDb(
+  companyId: string,
+  emp: EmployeeFull,
+  actorEmail = 'admin'
+): { ok: true; employee: EmployeeFull; addressChanged?: boolean } | { ok: false; error: string } {
   const name = (emp.name || '').trim();
   const city = (emp.city || emp.address?.city || '').trim();
-  const code = (emp.employeeCode || '').trim() || `EMP-${Date.now().toString().slice(-5)}`;
+  const providedCode = (emp.employeeCode || '').trim();
+  const isInternalCode = !providedCode || /^(AUTO|IDP|PENDING)-[A-Z0-9]+$/i.test(providedCode);
+  const code = isInternalCode
+    ? `AUTO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+    : providedCode;
   if (!name) return { ok: false, error: 'Employee full name is required.' };
-  if (!city) return { ok: false, error: 'Employee city is required.' };
 
   const now = new Date().toISOString();
   const id = emp.id && !emp.id.startsWith('temp-') ? emp.id : `emp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const hasCoords = typeof emp.lat === 'number' && typeof emp.lng === 'number' && Number.isFinite(emp.lat) && Number.isFinite(emp.lng);
-  const geoStatus = hasCoords ? (emp.geocodeStatus === 'needs_review' ? 'needs_review' : 'verified') : emp.geocodeStatus === 'invalid' ? 'invalid' : 'needs_review';
+  const hasCoords = typeof emp.lat === 'number' && typeof emp.lng === 'number' && Number.isFinite(emp.lat) && Number.isFinite(emp.lng) && !(emp.lat === 0 && emp.lng === 0);
+  const newAddressLine = (emp.address?.addressLine || emp.locality || '').trim();
   const pinCode = (emp.address?.pinCode || '').trim();
-  const pinCodeStatus = emp.pinCodeStatus || (pinCode.length === 6 ? 'verified' : 'missing');
-  const verifiedAt = geoStatus === 'verified' ? (emp.verifiedAt || now) : emp.verifiedAt || null;
+
+  let verificationStatus = emp.verificationStatus
+    ? emp.verificationStatus
+    : hasCoords
+    ? emp.geocodeStatus === 'needs_review'
+      ? 'needs_review'
+      : 'needs_review' // Never silently auto-verify unsaved manual coordinates
+    : emp.geocodeStatus === 'invalid'
+    ? 'failed'
+    : 'needs_review';
+  let verificationReason = (emp.verificationReason || '').trim();
+  let verificationConfidence = (emp.verificationConfidence || '').trim();
+  let geocodePrecision = (emp.geocodePrecision || (verificationStatus === 'manually_verified' ? 'manual_pin' : 'unknown')).trim();
+  let nextLat: number | null = hasCoords ? Number(emp.lat) : null;
+  let nextLng: number | null = hasCoords ? Number(emp.lng) : null;
+  let addressChanged = false;
 
   try {
-    const existingById = db.prepare('SELECT id FROM employees WHERE id = ? AND company_id = ?').get(id, companyId);
+    const existingById = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(id, companyId) as Record<string, unknown> | undefined;
     if (existingById) {
+      const oldAddr = String(existingById.address_line || '').trim();
+      const oldCity = String(existingById.city || '').trim();
+      const oldPin = String(existingById.pin_code || '').trim();
+      const oldSector = String(existingById.sector || '').trim();
+      const oldHouse = String(existingById.house_number || '').trim();
+      const oldBuilding = String(existingById.building_name || '').trim();
+      const oldLat = typeof existingById.lat === 'number' ? existingById.lat : null;
+      const oldLng = typeof existingById.lng === 'number' ? existingById.lng : null;
+      const oldStatus = String(existingById.verification_status || existingById.geocode_status || 'needs_review');
+
+      const normCmp = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      addressChanged =
+        normCmp(oldAddr) !== normCmp(newAddressLine) ||
+        normCmp(oldCity) !== normCmp(city) ||
+        normCmp(oldPin) !== normCmp(pinCode) ||
+        normCmp(oldSector) !== normCmp((emp.address?.sector || '').trim()) ||
+        normCmp(oldHouse) !== normCmp((emp.address?.houseNumber || '').trim()) ||
+        normCmp(oldBuilding) !== normCmp((emp.address?.buildingName || '').trim());
+
+      if (addressChanged) {
+        db.prepare(`
+          INSERT INTO employee_address_history (
+            id, company_id, employee_id, old_address, new_address,
+            old_city, new_city, old_pin_code, new_pin_code,
+            old_lat, old_lng, old_verification_status, changed_by, reason, changed_at
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `).run(
+          `hist-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          companyId,
+          id,
+          oldAddr,
+          newAddressLine,
+          oldCity,
+          city,
+          oldPin,
+          pinCode,
+          oldLat,
+          oldLng,
+          oldStatus,
+          actorEmail,
+          'Address edited — previous verification preserved in history.',
+          now
+        );
+
+        // Invalidate old verification if the user did NOT re-verify or re-pin during this save
+        const coordsUnchanged =
+          oldLat !== null && oldLng !== null && nextLat !== null && nextLng !== null
+            ? Math.abs(oldLat - nextLat) < 1e-6 && Math.abs(oldLng - nextLng) < 1e-6
+            : oldLat === nextLat && oldLng === nextLng;
+        const freshManualPin = emp.verificationProvider === 'manual_map_pin' && !coordsUnchanged;
+        const freshTimestamp = Boolean(emp.verifiedAt && emp.verifiedAt !== existingById.verified_at);
+        if (!freshManualPin && !freshTimestamp) {
+          verificationStatus = 'needs_review';
+          verificationReason = 'Address changed — previous verification invalidated. Re-verify or confirm pin on map.';
+          verificationConfidence = 'low';
+          geocodePrecision = 'unknown';
+          if (coordsUnchanged) {
+            nextLat = null;
+            nextLng = null;
+          }
+        }
+      }
+
+      const geoStatus =
+        verificationStatus === 'auto_verified' || verificationStatus === 'manually_verified'
+          ? 'verified'
+          : verificationStatus === 'failed'
+          ? 'invalid'
+          : 'needs_review';
+      const pinCodeStatus = emp.pinCodeStatus || (pinCode.length === 6 ? 'verified' : 'missing');
+      const verifiedAt = geoStatus === 'verified' ? (emp.verifiedAt || now) : null;
+
       db.prepare(`
         UPDATE employees SET
           employee_code=?, full_name=?, mobile=?, alternate_mobile=?, email=?,
-          address_line=?, house_number=?, street=?, sector=?, locality=?,
+          address_line=?, house_number=?, building_name=?, street=?, sector=?, locality=?,
           city=?, district=?, state=?, pin_code=?, pin_code_status=?, lat=?, lng=?, geocode_status=?,
+          verification_status=?, verification_reason=?, verification_confidence=?, geocode_precision=?,
           verification_provider=?, verified_display_name=?, verified_at=?,
-          office_id=?, shift_id=?, service_type=?, status=?, updated_at=?
+          office_id=?, shift_id=?, service_type=?, status=?,
+          pickup_time=?, drop_time=?, gender=?, department=?, special_instructions=?,
+          updated_at=?
         WHERE id=? AND company_id=?
       `).run(
-        code,
+        isInternalCode && String(existingById.employee_code || '')
+          ? String(existingById.employee_code)
+          : code,
         name,
         (emp.address?.mobile || '').trim(),
         (emp.address?.alternateMobile || '').trim(),
         (emp.address?.email || '').trim(),
-        (emp.address?.addressLine || emp.locality || '').trim(),
+        newAddressLine,
         (emp.address?.houseNumber || '').trim(),
+        (emp.address?.buildingName || '').trim(),
         (emp.address?.street || '').trim(),
         (emp.address?.sector || '').trim(),
-        (emp.locality || emp.address?.addressLine || '').trim(),
+        (emp.locality || newAddressLine).trim(),
         city,
         (emp.address?.district || '').trim(),
         (emp.address?.state || '').trim(),
         pinCode,
         pinCodeStatus,
-        hasCoords ? emp.lat! : null,
-        hasCoords ? emp.lng! : null,
+        nextLat,
+        nextLng,
         geoStatus,
+        verificationStatus,
+        verificationReason,
+        verificationConfidence,
+        geocodePrecision,
         (emp.verificationProvider || '').trim(),
         (emp.verifiedDisplayName || '').trim(),
         verifiedAt,
@@ -1195,22 +1415,43 @@ export function upsertEmployeeDb(companyId: string, emp: EmployeeFull): { ok: tr
         emp.shiftId || '',
         emp.serviceType || 'both',
         emp.status || 'active',
+        (emp.pickupTime || '').trim(),
+        (emp.dropTime || '').trim(),
+        (emp.gender || '').trim(),
+        (emp.department || '').trim(),
+        (emp.specialInstructions || '').trim(),
         now,
         id,
         companyId
       );
     } else {
-      const dup = db.prepare('SELECT id FROM employees WHERE company_id = ? AND lower(employee_code) = lower(?)').get(companyId, code) as { id: string } | undefined;
-      if (dup) {
-        return { ok: false, error: `Duplicate Employee ID "${code}" already exists in this company.` };
+      if (!isInternalCode) {
+        const dup = db
+          .prepare('SELECT id FROM employees WHERE company_id = ? AND lower(employee_code) = lower(?) AND deleted_at IS NULL')
+          .get(companyId, code) as { id: string } | undefined;
+        if (dup) {
+          return { ok: false, error: `Duplicate Employee ID "${code}" already exists in this company.` };
+        }
       }
+      const geoStatus =
+        verificationStatus === 'auto_verified' || verificationStatus === 'manually_verified'
+          ? 'verified'
+          : verificationStatus === 'failed'
+          ? 'invalid'
+          : 'needs_review';
+      const pinCodeStatus = emp.pinCodeStatus || (pinCode.length === 6 ? 'verified' : 'missing');
+      const verifiedAt = geoStatus === 'verified' ? (emp.verifiedAt || now) : null;
+
       db.prepare(`
         INSERT INTO employees (
           id, company_id, employee_code, full_name, mobile, alternate_mobile, email,
-          address_line, house_number, street, sector, locality, city, district, state, pin_code, pin_code_status,
-          lat, lng, geocode_status, verification_provider, verified_display_name, verified_at,
-          office_id, shift_id, service_type, status, created_at, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          address_line, house_number, building_name, street, sector, locality, city, district, state, pin_code, pin_code_status,
+          lat, lng, geocode_status, verification_status, verification_reason, verification_confidence, geocode_precision,
+          verification_provider, verified_display_name, verified_at,
+          office_id, shift_id, service_type, status,
+          pickup_time, drop_time, gender, department, special_instructions,
+          created_at, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       `).run(
         id,
         companyId,
@@ -1219,19 +1460,24 @@ export function upsertEmployeeDb(companyId: string, emp: EmployeeFull): { ok: tr
         (emp.address?.mobile || '').trim(),
         (emp.address?.alternateMobile || '').trim(),
         (emp.address?.email || '').trim(),
-        (emp.address?.addressLine || emp.locality || '').trim(),
+        newAddressLine,
         (emp.address?.houseNumber || '').trim(),
+        (emp.address?.buildingName || '').trim(),
         (emp.address?.street || '').trim(),
         (emp.address?.sector || '').trim(),
-        (emp.locality || emp.address?.addressLine || '').trim(),
+        (emp.locality || newAddressLine).trim(),
         city,
         (emp.address?.district || '').trim(),
         (emp.address?.state || '').trim(),
         pinCode,
         pinCodeStatus,
-        hasCoords ? emp.lat! : null,
-        hasCoords ? emp.lng! : null,
+        nextLat,
+        nextLng,
         geoStatus,
+        verificationStatus,
+        verificationReason,
+        verificationConfidence,
+        geocodePrecision,
         (emp.verificationProvider || '').trim(),
         (emp.verifiedDisplayName || '').trim(),
         verifiedAt,
@@ -1239,16 +1485,119 @@ export function upsertEmployeeDb(companyId: string, emp: EmployeeFull): { ok: tr
         emp.shiftId || '',
         emp.serviceType || 'both',
         emp.status || 'active',
+        (emp.pickupTime || '').trim(),
+        (emp.dropTime || '').trim(),
+        (emp.gender || '').trim(),
+        (emp.department || '').trim(),
+        (emp.specialInstructions || '').trim(),
         now,
         now
       );
     }
-    logAudit(companyId, 'admin', 'employee.saved', code, name);
+    logAudit(companyId, actorEmail, addressChanged ? 'employee.address_changed' : 'employee.saved', code, `${name} · ${verificationStatus}`);
     const saved = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(id, companyId) as Record<string, unknown>;
-    return { ok: true, employee: mapEmployee(saved) };
+    return { ok: true, employee: mapEmployee(saved), addressChanged };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Database save failed.' };
   }
+}
+
+export function listEmployeesDb(companyId: string, includeDeleted = false): EmployeeFull[] {
+  const sql = includeDeleted
+    ? 'SELECT * FROM employees WHERE company_id = ? ORDER BY created_at DESC'
+    : 'SELECT * FROM employees WHERE company_id = ? AND deleted_at IS NULL ORDER BY created_at DESC';
+  return (db.prepare(sql).all(companyId) as Record<string, unknown>[]).map(mapEmployee);
+}
+
+export function getEmployeeAddressHistoryDb(companyId: string, employeeId: string): EmployeeAddressHistory[] {
+  const rows = db
+    .prepare('SELECT * FROM employee_address_history WHERE company_id = ? AND employee_id = ? ORDER BY changed_at DESC LIMIT 50')
+    .all(companyId, employeeId) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    companyId: String(r.company_id),
+    employeeId: String(r.employee_id),
+    oldAddress: String(r.old_address || ''),
+    newAddress: String(r.new_address || ''),
+    oldCity: String(r.old_city || ''),
+    newCity: String(r.new_city || ''),
+    oldPinCode: String(r.old_pin_code || ''),
+    newPinCode: String(r.new_pin_code || ''),
+    oldLat: typeof r.old_lat === 'number' ? r.old_lat : undefined,
+    oldLng: typeof r.old_lng === 'number' ? r.old_lng : undefined,
+    oldVerificationStatus: String(r.old_verification_status || ''),
+    changedBy: String(r.changed_by || 'admin'),
+    changedAt: String(r.changed_at),
+    reason: String(r.reason || ''),
+  }));
+}
+
+export function updateEmployeeVerificationDb(
+  companyId: string,
+  employeeId: string,
+  patch: {
+    lat?: number | null;
+    lng?: number | null;
+    verificationStatus: NonNullable<EmployeeFull['verificationStatus']>;
+    verificationReason?: string;
+    verificationConfidence?: 'high' | 'medium' | 'low';
+    geocodePrecision?: EmployeeFull['geocodePrecision'];
+    pinCode?: string;
+    pinCodeStatus?: EmployeeFull['pinCodeStatus'];
+    verificationProvider?: string;
+    verifiedDisplayName?: string;
+  }
+): EmployeeFull | null {
+  const existing = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(employeeId, companyId) as Record<string, unknown> | undefined;
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  const hasNewCoords = typeof patch.lat === 'number' && typeof patch.lng === 'number' && Number.isFinite(patch.lat) && Number.isFinite(patch.lng);
+  const geoStatus =
+    patch.verificationStatus === 'auto_verified' || patch.verificationStatus === 'manually_verified'
+      ? 'verified'
+      : patch.verificationStatus === 'failed'
+      ? 'invalid'
+      : 'needs_review';
+  const nextPin = patch.pinCode !== undefined && patch.pinCode.trim() ? patch.pinCode.trim() : String(existing.pin_code || '');
+  const nextPinStatus = patch.pinCodeStatus || String(existing.pin_code_status || (nextPin.length === 6 ? 'verified' : 'missing'));
+  const verifiedAt = geoStatus === 'verified' ? now : (existing.verified_at ? String(existing.verified_at) : null);
+
+  db.prepare(`
+    UPDATE employees SET
+      lat = ?,
+      lng = ?,
+      geocode_status = ?,
+      verification_status = ?,
+      verification_reason = ?,
+      verification_confidence = ?,
+      geocode_precision = ?,
+      pin_code = ?,
+      pin_code_status = ?,
+      verification_provider = ?,
+      verified_display_name = ?,
+      verified_at = ?,
+      updated_at = ?
+    WHERE id = ? AND company_id = ?
+  `).run(
+    patch.lat === null ? null : hasNewCoords ? Number(patch.lat) : (typeof existing.lat === 'number' ? existing.lat : null),
+    patch.lng === null ? null : hasNewCoords ? Number(patch.lng) : (typeof existing.lng === 'number' ? existing.lng : null),
+    geoStatus,
+    patch.verificationStatus,
+    (patch.verificationReason || '').trim(),
+    patch.verificationConfidence || String(existing.verification_confidence || ''),
+    patch.geocodePrecision || String(existing.geocode_precision || 'unknown'),
+    nextPin,
+    nextPinStatus,
+    patch.verificationProvider || String(existing.verification_provider || ''),
+    patch.verifiedDisplayName || String(existing.verified_display_name || ''),
+    verifiedAt,
+    now,
+    employeeId,
+    companyId
+  );
+
+  const updated = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(employeeId, companyId) as Record<string, unknown>;
+  return mapEmployee(updated);
 }
 
 export interface BulkSaveResult {
@@ -1280,6 +1629,13 @@ export function saveVerifiedEmployeesTransaction(
     serviceType?: 'pickup' | 'drop' | 'both';
     lat?: number;
     lng?: number;
+    verificationStatus?: EmployeeFull['verificationStatus'];
+    verificationReason?: string;
+    verificationConfidence?: 'high' | 'medium' | 'low';
+    geocodePrecision?: EmployeeFull['geocodePrecision'];
+    pinCodeStatus?: EmployeeFull['pinCodeStatus'];
+    verificationProvider?: string;
+    verifiedDisplayName?: string;
     sourceFileName?: string;
   }>,
   verifiedBy = 'admin',
@@ -1336,14 +1692,18 @@ export function saveVerifiedEmployeesTransaction(
         continue;
       }
 
+      const isAuto = !code || /^(AUTO|IDP|PENDING)-[A-Z0-9]+$/i.test(code);
       if (!code) {
-        code = `EMP-${autoSeq++}`;
+        code = `AUTO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        autoSeq++;
       }
 
-      // Check existing by employee code
-      const existingByCode = db
-        .prepare('SELECT id, full_name FROM employees WHERE company_id = ? AND lower(employee_code) = lower(?)')
-        .get(companyId, code) as { id: string; full_name: string } | undefined;
+      // Check existing by official employee code only (never collide on optional/auto IDs)
+      const existingByCode = !isAuto
+        ? (db
+            .prepare('SELECT id, full_name FROM employees WHERE company_id = ? AND lower(employee_code) = lower(?)')
+            .get(companyId, code) as { id: string; full_name: string } | undefined)
+        : undefined;
 
       // Also check existing by exact name + address
       const existingByNameAddr = !existingByCode
@@ -1352,8 +1712,18 @@ export function saveVerifiedEmployeesTransaction(
             .get(companyId, name, addressLine) as { id: string; employee_code: string } | undefined)
         : undefined;
 
-      const hasCoords = typeof rec.lat === 'number' && typeof rec.lng === 'number' && Number.isFinite(rec.lat) && Number.isFinite(rec.lng);
-      const geoStatus = hasCoords ? 'verified' : 'needs_review';
+      const hasCoords = typeof rec.lat === 'number' && typeof rec.lng === 'number' && Number.isFinite(rec.lat) && Number.isFinite(rec.lng) && !(rec.lat === 0 && rec.lng === 0);
+      const verificationStatus: NonNullable<EmployeeFull['verificationStatus']> = rec.verificationStatus
+        ? rec.verificationStatus
+        : hasCoords
+        ? 'auto_verified'
+        : 'needs_review';
+      const geoStatus =
+        verificationStatus === 'auto_verified' || verificationStatus === 'manually_verified'
+          ? 'verified'
+          : verificationStatus === 'failed'
+          ? 'invalid'
+          : 'needs_review';
 
       if (existingByCode && !allowUpdateExisting) {
         // If re-saving exact same verified record, treat idempotently as duplicate notice (never insert twice!)
@@ -1384,8 +1754,10 @@ export function saveVerifiedEmployeesTransaction(
         db.prepare(`
           UPDATE employees SET
             full_name=?, mobile=?, alternate_mobile=?, email=?, address_line=?, house_number=?, street=?, sector=?,
-            locality=?, city=?, district=?, state=?, pin_code=?, lat=COALESCE(?, lat), lng=COALESCE(?, lng),
-            geocode_status=?, office_id=?, shift_id=?, service_type=?, status='active', updated_at=?
+            locality=?, city=?, district=?, state=?, pin_code=?, pin_code_status=?, lat=COALESCE(?, lat), lng=COALESCE(?, lng),
+            geocode_status=?, verification_status=?, verification_reason=?, verification_confidence=?, geocode_precision=?,
+            verification_provider=?, verified_display_name=?, verified_at=COALESCE(?, verified_at),
+            office_id=?, shift_id=?, service_type=?, status='active', updated_at=?
           WHERE id=? AND company_id=?
         `).run(
           name,
@@ -1401,9 +1773,17 @@ export function saveVerifiedEmployeesTransaction(
           (rec.district || '').trim(),
           (rec.state || '').trim(),
           (rec.pinCode || '').trim(),
+          rec.pinCodeStatus || ((rec.pinCode || '').trim().length === 6 ? 'verified' : 'missing'),
           hasCoords ? rec.lat! : null,
           hasCoords ? rec.lng! : null,
           geoStatus,
+          verificationStatus,
+          (rec.verificationReason || '').trim(),
+          (rec.verificationConfidence || '').trim(),
+          (rec.geocodePrecision || 'unknown').trim(),
+          (rec.verificationProvider || '').trim(),
+          (rec.verifiedDisplayName || '').trim(),
+          geoStatus === 'verified' ? now : null,
           officeId || '',
           shiftId || '',
           rec.serviceType || 'both',
@@ -1415,9 +1795,11 @@ export function saveVerifiedEmployeesTransaction(
         db.prepare(`
           INSERT INTO employees (
             id, company_id, employee_code, full_name, mobile, alternate_mobile, email,
-            address_line, house_number, street, sector, locality, city, district, state, pin_code,
-            lat, lng, geocode_status, office_id, shift_id, service_type, status, created_at, updated_at
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            address_line, house_number, street, sector, locality, city, district, state, pin_code, pin_code_status,
+            lat, lng, geocode_status, verification_status, verification_reason, verification_confidence, geocode_precision,
+            verification_provider, verified_display_name, verified_at,
+            office_id, shift_id, service_type, status, created_at, updated_at
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         `).run(
           targetId,
           companyId,
@@ -1435,9 +1817,17 @@ export function saveVerifiedEmployeesTransaction(
           (rec.district || '').trim(),
           (rec.state || '').trim(),
           (rec.pinCode || '').trim(),
+          rec.pinCodeStatus || ((rec.pinCode || '').trim().length === 6 ? 'verified' : 'missing'),
           hasCoords ? rec.lat! : null,
           hasCoords ? rec.lng! : null,
           geoStatus,
+          verificationStatus,
+          (rec.verificationReason || '').trim(),
+          (rec.verificationConfidence || '').trim(),
+          (rec.geocodePrecision || 'unknown').trim(),
+          (rec.verificationProvider || '').trim(),
+          (rec.verifiedDisplayName || '').trim(),
+          geoStatus === 'verified' ? now : null,
           officeId || '',
           shiftId || '',
           rec.serviceType || 'both',
@@ -1467,9 +1857,63 @@ export function saveVerifiedEmployeesTransaction(
   return { saved, savedIds, failed, duplicates };
 }
 
-export function deleteEmployeeDb(companyId: string, id: string): boolean {
-  const res = db.prepare('DELETE FROM employees WHERE id = ? AND company_id = ?').run(id, companyId);
-  if (res.changes > 0) logAudit(companyId, 'admin', 'employee.deleted', id);
+export function deleteEmployeeDb(companyId: string, id: string, actorEmail = 'admin'): { deleted: boolean; affectedRosters: string[] } {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare("UPDATE employees SET deleted_at = ?, status = 'inactive', updated_at = ? WHERE id = ? AND company_id = ? AND deleted_at IS NULL")
+    .run(now, now, id, companyId);
+  if (res.changes === 0) return { deleted: false, affectedRosters: [] };
+
+  // Remove soft-deleted employee from any non-locked roster routes and update stop sequences & counts
+  const affectedRosters: string[] = [];
+  const activeRosters = db
+    .prepare("SELECT * FROM rosters WHERE company_id = ? AND status != 'locked'")
+    .all(companyId) as Record<string, unknown>[];
+
+  for (const row of activeRosters) {
+    const r = mapRosterWithRoutes(row);
+    let touched = false;
+    const nextRoutes = r.routes.map((rt) => {
+      const remaining = rt.stops.filter((s) => s.employeeId !== id);
+      if (remaining.length === rt.stops.length) return rt;
+      touched = true;
+      const reindexed = remaining.map((s, idx) => ({ ...s, sequence: idx + 1 }));
+      return {
+        ...rt,
+        stops: reindexed,
+        utilizationPercent: Math.round((reindexed.length / Math.max(1, rt.capacity)) * 100),
+      };
+    });
+    if (touched) {
+      const assigned = nextRoutes.reduce((sum, rt) => sum + rt.stops.length, 0);
+      saveRosterDb({
+        ...r,
+        routes: nextRoutes.filter((rt) => rt.stops.length > 0),
+        assignedEmployees: assigned,
+        updatedAt: now,
+      });
+      affectedRosters.push(r.id);
+    }
+  }
+
+  logAudit(companyId, actorEmail, 'employee.soft_deleted', id, affectedRosters.length > 0 ? `Removed from ${affectedRosters.length} active roster(s)` : undefined);
+  return { deleted: true, affectedRosters };
+}
+
+export function restoreEmployeeDb(companyId: string, id: string, actorEmail = 'admin'): EmployeeFull | null {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare("UPDATE employees SET deleted_at = NULL, status = 'active', updated_at = ? WHERE id = ? AND company_id = ? AND deleted_at IS NOT NULL")
+    .run(now, id, companyId);
+  if (res.changes === 0) return null;
+  logAudit(companyId, actorEmail, 'employee.restored', id);
+  const row = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(id, companyId) as Record<string, unknown>;
+  return mapEmployee(row);
+}
+
+export function deleteRosterDb(companyId: string, rosterId: string, actorEmail = 'admin'): boolean {
+  const res = db.prepare('DELETE FROM rosters WHERE id = ? AND company_id = ?').run(rosterId, companyId);
+  if (res.changes > 0) logAudit(companyId, actorEmail, 'roster.deleted', rosterId);
   return res.changes > 0;
 }
 
@@ -1715,11 +2159,12 @@ export function saveRosterDb(roster: Roster): Roster {
 
     const routeStmt = db.prepare(`
       INSERT INTO cab_routes (
-        id, roster_id, company_id, route_label, color, vehicle_id, vehicle_number, vehicle_type, capacity,
+        id, roster_id, company_id, route_label, route_name, color, vehicle_id, vehicle_number, vehicle_type, capacity,
+        recommended_cab_type, recommended_cab_capacity, cab_assignment_mode,
         vendor_id, vendor_name, driver_id, driver_name, driver_phone, office_id, office_name, trip_type,
         total_distance_km, total_duration_min, office_arrival_time, office_arrival_date,
         utilization_percent, trip_status, geometry_json, geometry_source, sort_order
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
 
     const stopStmt = db.prepare(`
@@ -1730,22 +2175,37 @@ export function saveRosterDb(roster: Roster): Roster {
       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
 
+    const usedRouteIds = new Set<string>();
     roster.routes.forEach((rt, idx) => {
+      const baseRouteId = rt.id && rt.id.startsWith(`${roster.id}-`)
+        ? rt.id
+        : `${roster.id}-${rt.id || `rt-${idx + 1}`}`;
+      let persistedRouteId = baseRouteId;
+      let dupCounter = 2;
+      while (usedRouteIds.has(persistedRouteId)) {
+        persistedRouteId = `${baseRouteId}-${dupCounter++}`;
+      }
+      usedRouteIds.add(persistedRouteId);
+
       routeStmt.run(
-        rt.id,
+        persistedRouteId,
         roster.id,
         roster.companyId,
         rt.routeLabel,
+        rt.routeName || '',
         rt.color,
-        rt.vehicleId,
-        rt.vehicleNumber,
-        rt.vehicleType,
+        rt.vehicleId || '',
+        rt.vehicleNumber || '',
+        rt.vehicleType || '',
         rt.capacity,
-        rt.vendorId,
-        rt.vendorName,
-        rt.driverId,
-        rt.driverName,
-        rt.driverPhone,
+        rt.recommendedCabType || '',
+        rt.recommendedCabCapacity || 0,
+        rt.cabAssignmentMode || '',
+        rt.vendorId || '',
+        rt.vendorName || '',
+        rt.driverId || '',
+        rt.driverName || '',
+        rt.driverPhone || '',
         rt.officeId,
         rt.officeName,
         rt.tripType,
@@ -1761,8 +2221,8 @@ export function saveRosterDb(roster: Roster): Roster {
       );
       rt.stops.forEach((s) => {
         stopStmt.run(
-          `stp-${rt.id}-${s.employeeId}-${s.sequence}`,
-          rt.id,
+          `stp-${persistedRouteId}-${s.employeeId}-${s.sequence}`,
+          persistedRouteId,
           roster.id,
           roster.companyId,
           s.sequence,

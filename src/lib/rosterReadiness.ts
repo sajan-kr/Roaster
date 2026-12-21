@@ -1,6 +1,11 @@
 import type { EmployeeFull, IntegrationStatus, Office, Shift, Vehicle } from './types.ts';
+import {
+  isStrictVerifiedStatus,
+  isUsableForRouting,
+  resolveEmployeeVerificationStatus,
+} from './locationStatus.ts';
 
-export type StepStatus = 'not_started' | 'in_progress' | 'completed' | 'needs_attention';
+export type StepStatus = 'not_started' | 'in_progress' | 'completed' | 'needs_attention' | 'ready_for_review';
 
 export interface ReadinessBlocker {
   code:
@@ -11,20 +16,32 @@ export interface ReadinessBlocker {
     | 'missing_date'
     | 'no_employees'
     | 'employees_unsaved'
-    | 'unverified_locations'
-    | 'no_vehicles'
-    | 'insufficient_capacity'
+    | 'no_usable_locations'
     | 'routing_unavailable';
   message: string;
   step: 1 | 2 | 3 | 4 | 5;
 }
 
+export interface ReadinessWarning {
+  code: 'approximate_included' | 'excluded_unverified' | 'no_vehicles_yet' | 'fleet_smaller_than_demand';
+  message: string;
+  step: 4 | 5;
+}
+
 export interface RosterReadinessResult {
   ready: boolean;
   blockers: ReadinessBlocker[];
+  warnings: ReadinessWarning[];
   primaryReason: string | null;
   verifiedCount: number;
+  usableCount: number;
   unverifiedCount: number;
+  autoVerifiedCount: number;
+  manuallyVerifiedCount: number;
+  approximateCount: number;
+  needsReviewCount: number;
+  failedCount: number;
+  excludedCount: number;
   activeVehicleCount: number;
   totalVehicleSeats: number;
   stepStatuses: Record<1 | 2 | 3 | 4 | 5, StepStatus>;
@@ -41,11 +58,16 @@ export interface RosterReadinessInput {
   vehicles: Vehicle[];
   integrations?: IntegrationStatus;
   hasGeneratedRoster: boolean;
+  assignedCount?: number;
+  unassignedCount?: number;
   routingAvailable?: boolean;
+  includeApproximate?: boolean;
 }
 
 export function evaluateRosterReadiness(input: RosterReadinessInput): RosterReadinessResult {
   const blockers: ReadinessBlocker[] = [];
+  const warnings: ReadinessWarning[] = [];
+  const includeApprox = input.includeApproximate !== false;
 
   const hasCompany = Boolean(input.companyId && input.companyId.trim());
   const hasOffice = Boolean(input.office && input.office.id);
@@ -64,26 +86,58 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
   const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(input.rosterDate || '');
 
   const activeSaved = input.savedEmployees.filter((e) => e.status === 'active');
-  const verifiedEmployees = activeSaved.filter(
-    (e) =>
-      e.geocodeStatus === 'verified' &&
+  let autoVerifiedCount = 0;
+  let manuallyVerifiedCount = 0;
+  let approximateCount = 0;
+  let needsReviewCount = 0;
+  let failedCount = 0;
+  let verifiedCount = 0;
+  let usableCount = 0;
+
+  for (const e of activeSaved) {
+    const st = resolveEmployeeVerificationStatus(e);
+    if (st === 'auto_verified') autoVerifiedCount += 1;
+    else if (st === 'manually_verified') manuallyVerifiedCount += 1;
+    else if (st === 'approximate') approximateCount += 1;
+    else if (st === 'failed') failedCount += 1;
+    else needsReviewCount += 1;
+
+    if (
+      isStrictVerifiedStatus(st) &&
       typeof e.lat === 'number' &&
       typeof e.lng === 'number' &&
       Number.isFinite(e.lat) &&
       Number.isFinite(e.lng)
-  );
-  const unverifiedCount = activeSaved.length - verifiedEmployees.length;
+    ) {
+      verifiedCount += 1;
+    }
+    if (isUsableForRouting(e, includeApprox)) {
+      usableCount += 1;
+    }
+  }
+
+  const unverifiedCount = activeSaved.length - verifiedCount;
+  const excludedCount = activeSaved.length - usableCount;
+  const usableApproxCount = Math.max(0, usableCount - verifiedCount);
 
   const activeVehicles = input.vehicles.filter((v) => v.available && v.status === 'active' && v.capacity >= 1);
-  const totalVehicleSeats = activeVehicles.reduce((sum, v) => sum + v.capacity, 0);
+  const totalVehicleSeats = activeVehicles.reduce(
+    (sum, v) => sum + (v.includesDriverInCapacity ? Math.max(1, v.capacity - 1) : v.capacity),
+    0
+  );
 
+  // Hard blockers (ONLY true prerequisites for route generation)
   if (!hasCompany) {
     blockers.push({ code: 'missing_company', message: 'Select or create a company first.', step: 1 });
   }
   if (!hasOffice) {
     blockers.push({ code: 'missing_office', message: 'Select or add an office location.', step: 1 });
   } else if (!validOfficeCoords) {
-    blockers.push({ code: 'invalid_office_coords', message: 'Office location is not verified. Verify the office address or pin it on the map.', step: 1 });
+    blockers.push({
+      code: 'invalid_office_coords',
+      message: 'Office location is not verified. Search the office address or pin it on the map.',
+      step: 1,
+    });
   }
 
   if (!hasShift) {
@@ -107,40 +161,47 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
         step: 3,
       });
     }
-  } else if (input.unsavedDraftCount > 0) {
+  } else if (usableCount === 0) {
     blockers.push({
-      code: 'employees_unsaved',
-      message: `${input.unsavedDraftCount} uploaded employee record${input.unsavedDraftCount === 1 ? '' : 's'} have not been saved yet.`,
-      step: 3,
-    });
-  }
-
-  if (activeSaved.length > 0 && unverifiedCount > 0) {
-    blockers.push({
-      code: 'unverified_locations',
-      message: `${unverifiedCount} employee${unverifiedCount === 1 ? ' needs' : 's need'} address verification.`,
+      code: 'no_usable_locations',
+      message: 'No employees have usable coordinates yet. Click "Verify All Employee Addresses" in Step 4 or pin at least one employee on the map.',
       step: 4,
-    });
-  }
-
-  if (activeVehicles.length === 0) {
-    blockers.push({
-      code: 'no_vehicles',
-      message: 'Please add vehicle capacity (no active available vehicles found).',
-      step: 5,
-    });
-  } else if (verifiedEmployees.length > 0 && totalVehicleSeats < verifiedEmployees.length) {
-    blockers.push({
-      code: 'insufficient_capacity',
-      message: `Total seat capacity (${totalVehicleSeats}) is less than verified employees (${verifiedEmployees.length}). Add more vehicles or seats.`,
-      step: 5,
     });
   }
 
   if (input.routingAvailable === false) {
     blockers.push({
       code: 'routing_unavailable',
-      message: 'Road routing API is not configured or unreachable.',
+      message: 'Road routing service is currently unreachable.',
+      step: 5,
+    });
+  }
+
+  // Non-blocking warnings (keep workflow unblocked and transparent!)
+  if (usableApproxCount > 0) {
+    warnings.push({
+      code: 'approximate_included',
+      message: `${usableApproxCount} approximate / locality-level location${usableApproxCount === 1 ? '' : 's'} will be included with a review flag.`,
+      step: 4,
+    });
+  }
+  if (excludedCount > 0 && usableCount > 0) {
+    warnings.push({
+      code: 'excluded_unverified',
+      message: `${excludedCount} employee${excludedCount === 1 ? '' : 's'} have missing or unverified coordinates and will appear in Unassigned.`,
+      step: 4,
+    });
+  }
+  if (activeVehicles.length === 0) {
+    warnings.push({
+      code: 'no_vehicles_yet',
+      message: 'Routes will be grouped by location first with recommended Sedan (4 pax), SUV (6 pax), or Tempo Traveller (12 pax) cab types — no vehicle registration needed.',
+      step: 5,
+    });
+  } else if (usableCount > 0 && totalVehicleSeats < usableCount) {
+    warnings.push({
+      code: 'fleet_smaller_than_demand',
+      message: `Current fleet (${totalVehicleSeats} passenger seats) is smaller than routable employees (${usableCount}). Routes will still be generated with cab-type recommendations for any extra routes.`,
       step: 5,
     });
   }
@@ -171,24 +232,32 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
       ? 'not_started'
       : unverifiedCount === 0
       ? 'completed'
-      : verifiedEmployees.length > 0
-      ? 'needs_attention'
+      : usableCount > 0
+      ? 'in_progress'
       : 'needs_attention';
 
   const step5Status: StepStatus = input.hasGeneratedRoster
-    ? 'completed'
+    ? (input.unassignedCount ?? excludedCount) > 0
+      ? 'needs_attention'
+      : 'completed'
     : blockers.length === 0
-    ? 'in_progress'
-    : activeVehicles.length === 0 && activeSaved.length > 0
-    ? 'needs_attention'
+    ? 'ready_for_review'
     : 'not_started';
 
   return {
     ready: blockers.length === 0,
     blockers,
+    warnings,
     primaryReason: blockers[0]?.message ?? null,
-    verifiedCount: verifiedEmployees.length,
+    verifiedCount,
+    usableCount,
     unverifiedCount,
+    autoVerifiedCount,
+    manuallyVerifiedCount,
+    approximateCount,
+    needsReviewCount,
+    failedCount,
+    excludedCount,
     activeVehicleCount: activeVehicles.length,
     totalVehicleSeats,
     stepStatuses: {

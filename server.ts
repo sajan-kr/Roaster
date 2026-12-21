@@ -9,11 +9,13 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { GoogleGenAI } from '@google/genai';
 import {
+  autoAssignCabsToRoutes,
   buildHaversineFallbackMatrix,
   detectCrossesMidnight,
   solveCVRPTWAlternatives,
   type MatrixResult,
 } from './src/lib/optimizer.ts';
+import { isUsableForRouting } from './src/lib/locationStatus.ts';
 import {
   MAX_UPLOAD_BYTES,
   parseConsentFlag,
@@ -22,6 +24,7 @@ import {
   validateUploadedBinary,
 } from './src/lib/uploadValidation.ts';
 import {
+  auditEmployeeCoordinates,
   getActiveGeocodingProviderLabel,
   reverseGeocode,
   suggestAddresses,
@@ -38,22 +41,27 @@ import {
   deleteDriverDb,
   deleteEmployeeDb,
   deleteOfficeDb,
+  deleteRosterDb,
   deleteShiftDb,
   deleteVehicleDb,
   deleteVendorDb,
   getCompany,
   getCompanyWorkspace,
+  getEmployeeAddressHistoryDb,
   getRosterDraftDb,
   listCompanies,
+  listEmployeesDb,
   markAllNotificationsReadDb,
   markNotificationReadDb,
   recordUploadedFileDb,
+  restoreEmployeeDb,
   saveOcrExtractionRecordsDb,
   saveRosterDb,
   saveRosterDraftDb,
   saveVerifiedEmployeesTransaction,
   updateCompany,
   updateComplaintStatusDb,
+  updateEmployeeVerificationDb,
   updateRosterStatusDb,
   upsertDriverDb,
   upsertEmployeeDb,
@@ -72,6 +80,37 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 
 app.set('trust proxy', 1);
+
+// Configurable CORS allowlist for split deployments (e.g. GitHub Pages frontend calling hosted Express API)
+const ALLOWED_ORIGINS = new Set(
+  (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
+app.use('/api', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    const cleanOrigin = origin.replace(/\/+$/, '');
+    const isAllowed =
+      ALLOWED_ORIGINS.has('*') ||
+      ALLOWED_ORIGINS.has(cleanOrigin) ||
+      cleanOrigin.startsWith('http://localhost:') ||
+      cleanOrigin.startsWith('http://127.0.0.1:');
+    if (isAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGINS.has('*') ? '*' : origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,x-company-id');
+    }
+  }
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+});
+
 // Mount JSON parser with 16mb only for legacy base64 callers; primary uploads use multipart/form-data binary streaming
 app.use('/api/smart-upload/extract', (req, res, next) => {
   const ct = (req.headers['content-type'] || '').toLowerCase();
@@ -229,7 +268,6 @@ const apiLimiter = rateLimit({
 app.use('/api', apiLimiter);
 
 // Simple bounded in-memory caches to reduce API calls and stay respectful of public OSM limits
-const geocodeCache = new Map<string, { lat: number; lng: number; displayName: string; provider: string; confidence: string }>();
 const matrixCache = new Map<string, MatrixResult>();
 const routeGeoCache = new Map<string, { geometry: [number, number][]; distanceKm: number; durationMin: number; source: 'osrm' | 'google_routes' | 'straight_fallback' }>();
 
@@ -242,8 +280,7 @@ function boundedSet<K, V>(map: Map<K, V>, key: K, val: V, maxSize = 400) {
 }
 
 const OSRM_BASE_URL = (process.env.OSRM_BASE_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
-const NOMINATIM_BASE_URL = (process.env.NOMINATIM_BASE_URL || 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
-const NOMINATIM_UA = process.env.NOMINATIM_USER_AGENT || 'SmartCabSaaS/1.0 (contact@smartcab.app)';
+const ROUTING_UA = process.env.NOMINATIM_USER_AGENT || 'SmartCabSaaS/1.0 (contact@smartcab.app)';
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 8000): Promise<Response> {
   const controller = new AbortController();
@@ -268,7 +305,7 @@ async function fetchOsrmMatrix(points: { lat: number; lng: number }[]): Promise<
     try {
       const coords = points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
       const url = `${OSRM_BASE_URL}/table/v1/driving/${coords}?annotations=duration,distance`;
-      const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA } }, 10000);
+      const res = await fetchWithTimeout(url, { headers: { 'User-Agent': ROUTING_UA } }, 10000);
       if (res.ok) {
         const data = (await res.json()) as {
           code?: string;
@@ -319,7 +356,7 @@ async function fetchOsrmRouteGeometry(
   try {
     const coords = waypoints.map((w) => `${w.lng.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
     const url = `${OSRM_BASE_URL}/route/v1/driving/${coords}?overview=full&geometries=geojson`;
-    const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA } }, 9000);
+    const res = await fetchWithTimeout(url, { headers: { 'User-Agent': ROUTING_UA } }, 9000);
     if (res.ok) {
       const data = (await res.json()) as {
         code?: string;
@@ -359,6 +396,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     database: 'sqlite_persistent',
+    geocodingProvider: getActiveGeocodingProviderLabel(),
     routingProvider: process.env.GOOGLE_MAPS_API_KEY
       ? 'Google Routes API + OSRM'
       : 'OSRM (OpenStreetMap Real Road Network)',
@@ -570,12 +608,13 @@ app.delete('/api/companies/:companyId/drivers/:id', (req, res) => {
 app.post('/api/companies/:companyId/employees', (req, res) => {
   const companyId = req.params.companyId;
   if (!assertTenant(req, res, companyId)) return;
-  const result = upsertEmployeeDb(companyId, { ...req.body, companyId });
+  const actorEmail = typeof req.body?.actorEmail === 'string' ? req.body.actorEmail : 'admin';
+  const result = upsertEmployeeDb(companyId, { ...req.body, companyId }, actorEmail);
   if (!result.ok) {
     res.status(400).json({ error: result.error });
     return;
   }
-  res.status(201).json({ employee: result.employee });
+  res.status(201).json({ employee: result.employee, addressChanged: Boolean(result.addressChanged) });
 });
 
 app.post('/api/companies/:companyId/employees/verify-save', (req, res) => {
@@ -618,12 +657,30 @@ app.post('/api/companies/:companyId/employees/bulk-shift', (req, res) => {
 
 app.delete('/api/companies/:companyId/employees/:employeeId', (req, res) => {
   if (!assertTenant(req, res, req.params.companyId)) return;
-  const deleted = deleteEmployeeDb(req.params.companyId, req.params.employeeId);
-  if (!deleted) {
-    res.status(404).json({ error: 'Employee not found.' });
+  const actorEmail = typeof req.query?.actorEmail === 'string' ? req.query.actorEmail : 'admin';
+  const result = deleteEmployeeDb(req.params.companyId, req.params.employeeId, actorEmail);
+  if (!result.deleted) {
+    res.status(404).json({ error: 'Employee not found or already deleted.' });
     return;
   }
-  res.json({ deleted: true });
+  res.json({ deleted: true, softDeleted: true, affectedRosters: result.affectedRosters });
+});
+
+app.post('/api/companies/:companyId/employees/:employeeId/restore', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const actorEmail = typeof req.body?.actorEmail === 'string' ? req.body.actorEmail : 'admin';
+  const restored = restoreEmployeeDb(req.params.companyId, req.params.employeeId, actorEmail);
+  if (!restored) {
+    res.status(404).json({ error: 'Deleted employee not found.' });
+    return;
+  }
+  res.json({ employee: restored });
+});
+
+app.get('/api/companies/:companyId/employees/:employeeId/history', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const history = getEmployeeAddressHistoryDb(req.params.companyId, req.params.employeeId);
+  res.json({ history });
 });
 
 // Roster Drafts (persisted across refresh)
@@ -696,6 +753,65 @@ app.patch('/api/companies/:companyId/rosters/:rosterId/status', (req, res) => {
     return;
   }
   res.json({ roster: updated });
+});
+
+app.delete('/api/companies/:companyId/rosters/:rosterId', (req, res) => {
+  if (!assertTenant(req, res, req.params.companyId)) return;
+  const actorEmail = typeof req.query?.actorEmail === 'string' ? req.query.actorEmail : 'admin';
+  const deleted = deleteRosterDb(req.params.companyId, req.params.rosterId, actorEmail);
+  if (!deleted) {
+    res.status(404).json({ error: 'Roster not found.' });
+    return;
+  }
+  res.json({ deleted: true });
+});
+
+app.post('/api/companies/:companyId/rosters/:rosterId/auto-assign-cabs', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const ws = getCompanyWorkspace(companyId);
+  if (!ws) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  const roster = ws.rosters.find((r) => r.id === req.params.rosterId);
+  if (!roster) {
+    res.status(404).json({ error: 'Roster not found.' });
+    return;
+  }
+  // Detect vehicles already booked on overlapping trips (same date + shift + tripType)
+  const busyVehicleIds = new Set<string>();
+  for (const other of ws.rosters) {
+    if (other.id === roster.id) continue;
+    if (
+      other.rosterDate === roster.rosterDate &&
+      other.shiftId === roster.shiftId &&
+      other.tripType === roster.tripType
+    ) {
+      for (const rt of other.routes) {
+        if (rt.vehicleId) busyVehicleIds.add(rt.vehicleId);
+      }
+    }
+  }
+  const assigned = autoAssignCabsToRoutes(
+    roster.routes,
+    ws.vehicles,
+    ws.drivers,
+    ws.vendors,
+    roster.shiftId,
+    busyVehicleIds
+  );
+  const saved = saveRosterDb({
+    ...roster,
+    routes: assigned.routes,
+    updatedAt: new Date().toISOString(),
+  });
+  res.json({
+    roster: saved,
+    warnings: assigned.warnings,
+    fleetAssignedCount: assigned.fleetAssignedCount,
+    typeOnlyCount: assigned.typeOnlyCount,
+  });
 });
 
 // Complaints & Notifications
@@ -1329,6 +1445,13 @@ app.post('/api/smart-upload/extract', async (req, res) => {
 
 const geocodeSchema = z.object({
   query: z.string().min(3).max(400),
+  expectedCity: z.string().max(120).optional(),
+  expectedState: z.string().max(120).optional(),
+  expectedPinCode: z.string().max(12).optional(),
+  expectedLocality: z.string().max(200).optional(),
+  referenceLat: z.number().min(-90).max(90).optional(),
+  referenceLng: z.number().min(-180).max(180).optional(),
+  maxDistanceFromOfficeKm: z.number().min(5).max(500).optional(),
 });
 
 const reverseGeocodeSchema = z.object({
@@ -1343,11 +1466,14 @@ app.post('/api/geocode', async (req, res) => {
     return;
   }
   try {
-    const result = await verifyAddress(parsed.data.query.trim());
+    const { query, ...opts } = parsed.data;
+    const result = await verifyAddress(query.trim(), opts);
     if (!result.primary) {
       res.status(404).json({
         error: result.error || 'Address not found. Please refine the address or pin the location manually.',
         status: 'failed',
+        strictStatus: 'failed',
+        verificationReason: result.verificationReason,
         parsed: result.parsed,
         provider: result.provider,
         candidates: [],
@@ -1357,6 +1483,8 @@ app.post('/api/geocode', async (req, res) => {
     res.json({
       ...result.primary,
       status: result.status,
+      strictStatus: result.strictStatus,
+      verificationReason: result.verificationReason,
       parsed: result.parsed,
       candidates: result.candidates,
     });
@@ -1373,7 +1501,8 @@ app.post('/api/geocode/verify', async (req, res) => {
     return;
   }
   try {
-    const result = await verifyAddress(parsed.data.query.trim());
+    const { query, ...opts } = parsed.data;
+    const result = await verifyAddress(query.trim(), opts);
     if (!result.primary) {
       res.status(404).json({
         ...result,
@@ -1386,6 +1515,8 @@ app.post('/api/geocode/verify', async (req, res) => {
     console.error('Verify address error:', err);
     res.status(504).json({
       status: 'failed',
+      strictStatus: 'failed',
+      verificationReason: 'Location verification timed out. Please retry.',
       provider: getActiveGeocodingProviderLabel(),
       error: 'Location verification timed out. Please retry.',
       candidates: [],
@@ -1402,7 +1533,8 @@ app.post('/api/geocode/suggest', async (req, res) => {
     return;
   }
   try {
-    const result = await suggestAddresses(parsed.data.query.trim());
+    const { query, ...opts } = parsed.data;
+    const result = await suggestAddresses(query.trim(), opts);
     res.json(result);
   } catch (err) {
     console.error('Address suggest error:', err);
@@ -1426,6 +1558,66 @@ app.post('/api/geocode/reverse', async (req, res) => {
   } catch {
     res.status(504).json({ error: 'Reverse geocoding timed out.' });
   }
+});
+
+// Coordinate consistency audit (detects missing, outside-India, far-from-office, city-only, and duplicate generic coords)
+app.post('/api/companies/:companyId/employees/audit', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const ws = getCompanyWorkspace(companyId);
+  if (!ws) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  const officeId = typeof req.body?.officeId === 'string' ? req.body.officeId : '';
+  const office = ws.offices.find((o) => o.id === officeId) || ws.offices[0];
+  const employees = listEmployeesDb(companyId);
+  const issuesMap = auditEmployeeCoordinates(
+    employees.map((e) => ({
+      id: e.id,
+      name: e.name,
+      addressLine: e.address?.addressLine || e.locality || '',
+      city: e.city,
+      lat: e.lat,
+      lng: e.lng,
+      verificationStatus: e.verificationStatus,
+      geocodePrecision: e.geocodePrecision,
+    })),
+    office ? { lat: office.lat, lng: office.lng } : undefined
+  );
+  const issues: Record<string, ReturnType<typeof issuesMap.get>> = {};
+  for (const [id, list] of issuesMap.entries()) {
+    issues[id] = list;
+  }
+  res.json({ total: employees.length, flaggedCount: issuesMap.size, issues });
+});
+
+app.patch('/api/companies/:companyId/employees/:employeeId/verification', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const schema = z.object({
+    lat: z.number().min(-90).max(90).nullable().optional(),
+    lng: z.number().min(-180).max(180).nullable().optional(),
+    verificationStatus: z.enum(['auto_verified', 'manually_verified', 'approximate', 'needs_review', 'failed']),
+    verificationReason: z.string().max(400).optional(),
+    verificationConfidence: z.enum(['high', 'medium', 'low']).optional(),
+    geocodePrecision: z.enum(['rooftop', 'street', 'locality', 'city', 'pin', 'manual_pin', 'unknown']).optional(),
+    pinCode: z.string().max(12).optional(),
+    pinCodeStatus: z.enum(['verified', 'verification_required', 'missing']).optional(),
+    verificationProvider: z.string().max(100).optional(),
+    verifiedDisplayName: z.string().max(400).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid verification payload.' });
+    return;
+  }
+  const updated = updateEmployeeVerificationDb(companyId, req.params.employeeId, parsed.data);
+  if (!updated) {
+    res.status(404).json({ error: 'Employee not found.' });
+    return;
+  }
+  res.json({ employee: updated });
 });
 
 const matrixSchema = z.object({
@@ -1498,6 +1690,8 @@ const optimizeSchema = z.object({
       lat: z.number().min(-90).max(90).optional(),
       lng: z.number().min(-180).max(180).optional(),
       geocodeStatus: z.enum(['verified', 'needs_review', 'invalid', 'pending']),
+      verificationStatus: z.enum(['auto_verified', 'manually_verified', 'approximate', 'needs_review', 'failed']).optional(),
+      geocodePrecision: z.enum(['rooftop', 'street', 'locality', 'city', 'pin', 'manual_pin', 'unknown']).optional(),
     })
   ),
   vehicles: z.array(
@@ -1505,14 +1699,19 @@ const optimizeSchema = z.object({
       id: z.string(),
       companyId: z.string(),
       vehicleNumber: z.string(),
+      vehicleModel: z.string().optional(),
       vehicleType: z.string(),
       capacity: z.number().int().min(1).max(60),
+      includesDriverInCapacity: z.boolean().optional(),
       vendorId: z.string(),
       assignedDriverId: z.string().optional(),
+      driverName: z.string().optional(),
+      driverMobile: z.string().optional(),
+      assignedShiftId: z.string().optional(),
       available: z.boolean(),
       status: z.enum(['active', 'maintenance', 'inactive']),
     })
-  ),
+  ).optional().default([]),
   drivers: z.array(
     z.object({
       id: z.string(),
@@ -1525,7 +1724,7 @@ const optimizeSchema = z.object({
       available: z.boolean(),
       status: z.enum(['active', 'inactive']),
     })
-  ),
+  ).optional().default([]),
   vendors: z.array(
     z.object({
       id: z.string(),
@@ -1536,7 +1735,7 @@ const optimizeSchema = z.object({
       email: z.string(),
       status: z.enum(['active', 'inactive']),
     })
-  ),
+  ).optional().default([]),
   shift: z.object({
     id: z.string(),
     companyId: z.string(),
@@ -1550,6 +1749,8 @@ const optimizeSchema = z.object({
   }),
   rosterDate: z.string(),
   tripType: z.enum(['pickup', 'drop']),
+  includeApproximate: z.boolean().optional().default(true),
+  preferredMaxGroupSize: z.number().int().min(2).max(12).optional().default(6),
   constraints: z.object({
     maxRideDurationMin: z.number().min(15).max(180),
     maxDetourRatio: z.number().min(1.0).max(4.0),
@@ -1574,14 +1775,8 @@ app.post('/api/optimize', async (req, res) => {
 
   const payload = parsed.data;
   const activeEmployees = payload.employees.filter((e) => e.status === 'active');
-  const validEmployees = activeEmployees.filter(
-    (e) =>
-      typeof e.lat === 'number' &&
-      typeof e.lng === 'number' &&
-      isFinite(e.lat) &&
-      isFinite(e.lng) &&
-      e.geocodeStatus !== 'invalid'
-  );
+  const includeApprox = payload.includeApproximate !== false;
+  const validEmployees = activeEmployees.filter((e) => isUsableForRouting(e, includeApprox));
 
   const companyExists = Boolean(getCompany(payload.office.companyId));
   const jobId = companyExists
@@ -1605,12 +1800,13 @@ app.post('/api/optimize', async (req, res) => {
 
     const matrix = points.length >= 2 ? await fetchOsrmMatrix(points) : buildHaversineFallbackMatrix(points);
 
-    // Compute 3 feasible alternatives (Balanced, Distance-First, Fastest Ride)
+    // Compute 3 feasible alternatives (works WITH or WITHOUT registered fleet vehicles!)
     const alternatives = solveCVRPTWAlternatives({
       ...payload,
       employees: activeEmployees,
       validEmployees,
       matrix,
+      preferredMaxGroupSize: payload.preferredMaxGroupSize,
     });
 
     // Enrich the recommended Balanced plan routes with real OSRM road polylines (up to 16 cabs in parallel batches of 4)
