@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Check, Route as RouteIcon } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/apiClient.ts';
+import { getKolkataTodayDate } from '../../lib/optimizer.ts';
 import type {
   OptimizationConstraints,
   OptimizationWeights,
@@ -26,7 +27,7 @@ export const OptimizerView: React.FC = () => {
 
   const [officeId, setOfficeId] = useState(offices[0]?.id || '');
   const [shiftId, setShiftId] = useState(shifts[0]?.id || '');
-  const [rosterDate, setRosterDate] = useState(new Date().toISOString().slice(0, 10));
+  const [rosterDate, setRosterDate] = useState(() => getKolkataTodayDate());
   const [tripType, setTripType] = useState<'pickup' | 'drop'>('pickup');
   const [includeAllShifts, setIncludeAllShifts] = useState(true);
 

@@ -37,6 +37,7 @@ export interface RosterReadinessResult {
   usableCount: number;
   unverifiedCount: number;
   autoVerifiedCount: number;
+  localityVerifiedCount: number;
   manuallyVerifiedCount: number;
   approximateCount: number;
   needsReviewCount: number;
@@ -87,6 +88,7 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
 
   const activeSaved = input.savedEmployees.filter((e) => e.status === 'active');
   let autoVerifiedCount = 0;
+  let localityVerifiedCount = 0;
   let manuallyVerifiedCount = 0;
   let approximateCount = 0;
   let needsReviewCount = 0;
@@ -97,6 +99,7 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
   for (const e of activeSaved) {
     const st = resolveEmployeeVerificationStatus(e);
     if (st === 'auto_verified') autoVerifiedCount += 1;
+    else if (st === 'locality_verified') localityVerifiedCount += 1;
     else if (st === 'manually_verified') manuallyVerifiedCount += 1;
     else if (st === 'approximate') approximateCount += 1;
     else if (st === 'failed') failedCount += 1;
@@ -157,16 +160,10 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
     } else {
       blockers.push({
         code: 'no_employees',
-        message: 'Add and save at least one employee before generating routes.',
+        message: 'Select or add at least one employee before generating routes.',
         step: 3,
       });
     }
-  } else if (usableCount === 0) {
-    blockers.push({
-      code: 'no_usable_locations',
-      message: 'No employees have usable coordinates yet. Click "Verify All Employee Addresses" in Step 4 or pin at least one employee on the map.',
-      step: 4,
-    });
   }
 
   if (input.routingAvailable === false) {
@@ -253,6 +250,7 @@ export function evaluateRosterReadiness(input: RosterReadinessInput): RosterRead
     usableCount,
     unverifiedCount,
     autoVerifiedCount,
+    localityVerifiedCount,
     manuallyVerifiedCount,
     approximateCount,
     needsReviewCount,

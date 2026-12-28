@@ -113,6 +113,9 @@ export const RouteMap: React.FC<RouteMapProps> = ({
         }
 
         for (const stop of route.stops) {
+          if (typeof stop.lat !== 'number' || typeof stop.lng !== 'number' || !Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) {
+            continue;
+          }
           bounds.push([stop.lat, stop.lng]);
           const stopIcon = L.divIcon({
             className: 'smartcab-marker-icon',
@@ -123,7 +126,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
           const marker = L.marker([stop.lat, stop.lng], { icon: stopIcon });
           marker.on('click', () => onSelectRoute?.(route.id));
           marker.bindPopup(
-            `<div style="font-size:12px;line-height:1.4;"><strong>${route.routeLabel} Stop #${stop.sequence}</strong><br/>${stop.employeeName} (${stop.employeeCode})<br/>${stop.locality}, ${stop.city}<br/>ETA: <strong>${stop.etaDate} ${stop.etaTime}</strong><br/>Ride: ${stop.cumulativeRideMin} min (Direct: ${stop.directDurationMin} min · ${stop.detourRatio}x)</div>`
+            `<div style="font-size:12px;line-height:1.4;"><strong>${route.routeLabel} Stop #${stop.sequence}</strong><br/>${stop.employeeName} (${stop.employeeCode})<br/>${stop.originalAddress || `${stop.locality}, ${stop.city}`}<br/>ETA: <strong>${stop.etaDate} ${stop.etaTime}</strong></div>`
           );
           marker.addTo(group);
         }
@@ -136,6 +139,8 @@ export const RouteMap: React.FC<RouteMapProps> = ({
         const fillColor =
           vStatus === 'auto_verified'
             ? '#059669'
+            : vStatus === 'locality_verified'
+            ? '#0D9488'
             : vStatus === 'manually_verified'
             ? '#1D4ED8'
             : vStatus === 'approximate'
@@ -145,14 +150,16 @@ export const RouteMap: React.FC<RouteMapProps> = ({
             : '#EA580C';
         const statusText =
           vStatus === 'auto_verified'
-            ? 'Automatically Verified'
+            ? 'Exact Verified'
+            : vStatus === 'locality_verified'
+            ? 'Locality Verified'
             : vStatus === 'manually_verified'
-            ? 'Manually Verified'
+            ? 'Manually Confirmed'
             : vStatus === 'approximate'
-            ? 'Approximate Location'
+            ? 'Approximate'
             : vStatus === 'failed'
-            ? 'Failed Geocoding'
-            : 'Needs Verification';
+            ? 'Search Failed'
+            : 'Needs Review';
         const dot = L.circleMarker([emp.lat, emp.lng], {
           radius: 6,
           fillColor,
@@ -171,11 +178,25 @@ export const RouteMap: React.FC<RouteMapProps> = ({
       bounds.push([pickedCoords.lat, pickedCoords.lng]);
       const pinIcon = L.divIcon({
         className: 'smartcab-marker-icon',
-        html: `<div style="background:#D97706;color:#0B1F3A;border:2px solid #0B1F3A;width:24px;height:24px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 2px 8px rgba(0,0,0,0.35);">+</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html: `<div style="background:#D97706;color:#0B1F3A;border:2px solid #0B1F3A;width:26px;height:26px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,0.35);cursor:${pickMode ? 'grab' : 'default'};">+</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
       });
-      L.marker([pickedCoords.lat, pickedCoords.lng], { icon: pinIcon }).addTo(group);
+      const pinMarker = L.marker([pickedCoords.lat, pickedCoords.lng], {
+        icon: pinIcon,
+        draggable: pickMode,
+      }).addTo(group);
+      if (pickMode) {
+        pinMarker.on('dragend', () => {
+          const pos = pinMarker.getLatLng();
+          if (onPickRef.current) {
+            onPickRef.current({
+              lat: Number(pos.lat.toFixed(6)),
+              lng: Number(pos.lng.toFixed(6)),
+            });
+          }
+        });
+      }
     }
 
     if (bounds.length >= 2) {
@@ -183,7 +204,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
     } else if (bounds.length === 1) {
       map.setView(bounds[0], 13);
     }
-  }, [office, routes, employees, selectedRouteId, pickedCoords, onSelectRoute]);
+  }, [office, routes, employees, selectedRouteId, pickedCoords, pickMode, onSelectRoute]);
 
   return (
     <div className="relative w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
@@ -193,7 +214,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
       />
       {pickMode && (
         <div className="pointer-events-none absolute top-3 left-3 z-[400] rounded-md bg-[#0B1F3A] px-3 py-1.5 text-xs font-medium text-white shadow">
-          Click anywhere on the map to set GPS coordinates
+          Click map or drag the pin to set exact GPS coordinates
         </div>
       )}
     </div>

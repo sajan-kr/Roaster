@@ -1,15 +1,17 @@
 import type { EmployeeVerificationStatus, GeocodePrecision, GeocodeStatus } from './types.ts';
 
 export const VERIFICATION_STATUS_LABELS: Record<EmployeeVerificationStatus, string> = {
-  auto_verified: 'Automatically Verified',
-  manually_verified: 'Manually Verified',
-  approximate: 'Approximate Location',
+  auto_verified: 'Exact Verified',
+  locality_verified: 'Locality Verified',
+  manually_verified: 'Manually Confirmed',
+  approximate: 'Approximate',
   needs_review: 'Needs Review',
   failed: 'Search Failed',
 };
 
 export const VERIFICATION_STATUS_STYLES: Record<EmployeeVerificationStatus, string> = {
   auto_verified: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  locality_verified: 'bg-teal-50 text-teal-800 border-teal-200',
   manually_verified: 'bg-blue-50 text-blue-800 border-blue-200',
   approximate: 'bg-amber-50 text-amber-800 border-amber-200',
   needs_review: 'bg-orange-50 text-orange-800 border-orange-200',
@@ -18,6 +20,7 @@ export const VERIFICATION_STATUS_STYLES: Record<EmployeeVerificationStatus, stri
 
 export const VERIFICATION_STATUS_TEXT_CLASSES: Record<EmployeeVerificationStatus, string> = {
   auto_verified: 'text-emerald-700',
+  locality_verified: 'text-teal-700',
   manually_verified: 'text-blue-700',
   approximate: 'text-amber-700',
   needs_review: 'text-orange-700',
@@ -68,10 +71,11 @@ export function getMatchTierLabel(
     if (precision === 'street') return 'Street Match';
     return 'Building / Society Match';
   }
+  if (status === 'locality_verified') return 'Locality / Sector Match';
   if (status === 'approximate') {
     if (precision === 'rooftop') return 'Building / Society Match';
     if (precision === 'street') return 'Street Match';
-    if (precision === 'locality' || precision === 'pin') return 'Locality Match';
+    if (precision === 'locality' || precision === 'pin') return 'Approximate Locality';
     return 'Approximate Match';
   }
   return 'Needs Review';
@@ -86,7 +90,12 @@ export function resolveEmployeeVerificationStatus(record: {
   const validCoords = hasValidCoordinates(record);
 
   if (record.verificationStatus) {
-    if ((record.verificationStatus === 'auto_verified' || record.verificationStatus === 'manually_verified') && !validCoords) {
+    if (
+      (record.verificationStatus === 'auto_verified' ||
+        record.verificationStatus === 'locality_verified' ||
+        record.verificationStatus === 'manually_verified') &&
+      !validCoords
+    ) {
       return 'needs_review';
     }
     return record.verificationStatus;
@@ -98,13 +107,14 @@ export function resolveEmployeeVerificationStatus(record: {
 }
 
 export function isStrictVerifiedStatus(status: EmployeeVerificationStatus): boolean {
-  return status === 'auto_verified' || status === 'manually_verified';
+  return status === 'auto_verified' || status === 'manually_verified' || status === 'locality_verified';
 }
 
 /**
  * Determines whether an employee record has usable coordinates for automatic route generation.
- * Strict matches (`auto_verified`, `manually_verified`) are always usable.
- * Approximate/locality matches are usable when `includeApproximate` is true (with warning flag),
+ * Verified matches (`auto_verified`, `locality_verified`, `manually_verified`) are usable when
+ * coordinates are valid and not city-center-only / unknown precision (unless manually confirmed).
+ * `approximate` matches are usable when `includeApproximate` is true (with warning flag),
  * provided they are not city-center-only or unknown precision.
  * `needs_review`, `failed`, city-center-only, missing, or far-out-of-region records are NEVER routed silently.
  */
@@ -120,7 +130,10 @@ export function isUsableForRouting(
 ): boolean {
   if (!hasValidCoordinates(record)) return false;
   const status = resolveEmployeeVerificationStatus(record);
-  if (isStrictVerifiedStatus(status)) return true;
+  if (status === 'manually_verified') return true;
+  if (status === 'auto_verified' || status === 'locality_verified') {
+    return record.geocodePrecision !== 'city' && record.geocodePrecision !== 'unknown';
+  }
   if (!includeApproximate) return false;
   if (
     status === 'approximate' &&
@@ -208,7 +221,7 @@ export function classifyUnroutableReason(record: {
 }
 
 export function verificationToLegacyGeocodeStatus(status: EmployeeVerificationStatus): GeocodeStatus {
-  if (status === 'auto_verified' || status === 'manually_verified') return 'verified';
+  if (status === 'auto_verified' || status === 'manually_verified' || status === 'locality_verified') return 'verified';
   if (status === 'failed') return 'invalid';
   return 'needs_review';
 }

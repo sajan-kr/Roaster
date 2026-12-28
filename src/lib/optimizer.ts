@@ -124,6 +124,23 @@ export function parseTimeToMinutes(timeStr: string): number {
   return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
 }
 
+/**
+ * Returns today's calendar date (YYYY-MM-DD) in Asia/Kolkata (IST) timezone,
+ * avoiding UTC off-by-one bugs between 00:00 and 05:30 IST.
+ */
+export function getKolkataTodayDate(now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
 export function addMinutesToDateAndTime(
   baseDate: string,
   baseMinutesFromMidnight: number,
@@ -588,6 +605,7 @@ function runSinglePlan(
     if (tripType === 'pickup') {
       const firstPickupOffsetFromArrival = -metrics.totalDur;
       let cursorOffset = firstPickupOffsetFromArrival;
+      let remDistKm = metrics.totalDist;
 
       for (let k = 0; k < order.length; k++) {
         const mIdx = order[k];
@@ -602,7 +620,10 @@ function runSinglePlan(
             : matrix.durationsMin[mIdx][0];
 
         const rideMin = Math.round(Math.abs(cursorOffset));
+        const directDistKm = Number(matrix.distancesKm[mIdx][0].toFixed(2));
         const directMin = Math.max(1, Math.round(matrix.durationsMin[mIdx][0]));
+        const extraDetourKm = Number(Math.max(0, remDistKm - directDistKm).toFixed(2));
+        const extraDetourMin = Math.max(0, rideMin - directMin);
         const eta = addMinutesToDateAndTime(rosterDate, targetOfficeArrivalMin, cursorOffset);
 
         stops.push({
@@ -619,11 +640,15 @@ function runSinglePlan(
           legDistanceKm: Number(legDist.toFixed(2)),
           legDurationMin: Math.round(legDur),
           cumulativeRideMin: rideMin,
+          directDistanceKm: directDistKm,
           directDurationMin: directMin,
+          extraDetourKm,
+          extraDetourMin,
           detourRatio: Number((rideMin / directMin).toFixed(2)),
           pickupStatus: 'pending',
         });
 
+        remDistKm = Math.max(0, remDistKm - legDist);
         cursorOffset += legDur + (k < order.length - 1 ? constraints.serviceTimePerStopMin : 0);
       }
 
@@ -673,6 +698,7 @@ function runSinglePlan(
     } else {
       // Drop shift: leave office at dropStartMin
       let elapsed = 0;
+      let elapsedDistKm = 0;
       for (let k = 0; k < order.length; k++) {
         const mIdx = order[k];
         const prevIdx = k === 0 ? 0 : order[k - 1];
@@ -680,7 +706,11 @@ function runSinglePlan(
         const legDist = matrix.distancesKm[prevIdx][mIdx];
         const legDur = matrix.durationsMin[prevIdx][mIdx];
         elapsed += legDur;
+        elapsedDistKm += legDist;
+        const directDistKm = Number(matrix.distancesKm[0][mIdx].toFixed(2));
         const directMin = Math.max(1, Math.round(matrix.durationsMin[0][mIdx]));
+        const extraDetourKm = Number(Math.max(0, elapsedDistKm - directDistKm).toFixed(2));
+        const extraDetourMin = Math.max(0, Math.round(elapsed) - directMin);
         const eta = addMinutesToDateAndTime(rosterDate, dropStartMin, elapsed);
 
         stops.push({
@@ -697,7 +727,10 @@ function runSinglePlan(
           legDistanceKm: Number(legDist.toFixed(2)),
           legDurationMin: Math.round(legDur),
           cumulativeRideMin: Math.round(elapsed),
+          directDistanceKm: directDistKm,
           directDurationMin: directMin,
+          extraDetourKm,
+          extraDetourMin,
           detourRatio: Number((elapsed / directMin).toFixed(2)),
           pickupStatus: 'pending',
         });
@@ -768,6 +801,171 @@ function runSinglePlan(
   };
 }
 
+/**
+ * Office-Centric Corridor-Savings VRP Grouping (Clarke-Wright adapted for home↔office journeys).
+ *
+ * For every pair of employees (i, j), calculates actual road-network saving relative to
+ * traveling separately to/from the configured office (index 0):
+ *   pickup saving(i, j) = d(i→O) + d(j→O) − d(i→j)
+ *   drop   saving(i, j) = d(O→i) + d(O→j) − d(i→j)
+ *
+ * Employees on opposite sides of the office produce saving <= 0 and are NEVER merged.
+ * No area names or city strings are hardcoded — grouping emerges strictly from road network journeys.
+ */
+export function buildOfficeCentricCorridorGroups(params: {
+  eligibleIndices: number[];
+  capLimit: number;
+  tripType: 'pickup' | 'drop';
+  matrix: MatrixResult;
+  constraints: OptimizationConstraints;
+  objCost: (m: ReturnType<typeof evaluateRouteMetrics>) => number;
+  minSavingKm?: number;
+}): number[][] {
+  const {
+    eligibleIndices,
+    capLimit,
+    tripType,
+    matrix,
+    constraints,
+    objCost,
+    minSavingKm = 0.75,
+  } = params;
+
+  if (eligibleIndices.length === 0) return [];
+
+  // Initialize one office-bound solo route per employee
+  const routes: number[][] = eligibleIndices.map((idx) => [idx]);
+  const owner = new Map<number, number>();
+  eligibleIndices.forEach((mIdx, rIdx) => owner.set(mIdx, rIdx));
+
+  // Precompute office-centric road savings for all pairs (symmetric best direction)
+  const pairs: Array<{ i: number; j: number; savingKm: number }> = [];
+  for (let a = 0; a < eligibleIndices.length; a++) {
+    for (let b = a + 1; b < eligibleIndices.length; b++) {
+      const i = eligibleIndices[a];
+      const j = eligibleIndices[b];
+      const dIO = tripType === 'pickup' ? matrix.distancesKm[i][0] : matrix.distancesKm[0][i];
+      const dJO = tripType === 'pickup' ? matrix.distancesKm[j][0] : matrix.distancesKm[0][j];
+      const dBestLink = Math.min(matrix.distancesKm[i][j], matrix.distancesKm[j][i]);
+      const savingKm = Number((dIO + dJO - dBestLink).toFixed(2));
+      if (savingKm >= minSavingKm) {
+        pairs.push({ i, j, savingKm });
+      }
+    }
+  }
+  // Highest road-network corridor saving first!
+  pairs.sort((a, b) => b.savingKm - a.savingKm);
+
+  const respectsPerStopDetour = (order: number[]): boolean => {
+    let elapsedDur = 0;
+    let elapsedDist = 0;
+    const m = evaluateRouteMetrics(order, tripType, matrix, constraints.serviceTimePerStopMin);
+    if (m.maxRideMin > constraints.maxRideDurationMin) return false;
+
+    if (tripType === 'pickup') {
+      let remDist = 0;
+      let remDur = 0;
+      for (let k = 0; k < order.length; k++) {
+        remDist += k < order.length - 1 ? matrix.distancesKm[order[k]][order[k + 1]] : matrix.distancesKm[order[k]][0];
+        remDur += k < order.length - 1
+          ? matrix.durationsMin[order[k]][order[k + 1]] + constraints.serviceTimePerStopMin
+          : matrix.durationsMin[order[k]][0];
+      }
+      for (let k = 0; k < order.length; k++) {
+        const directDist = Math.max(0.1, matrix.distancesKm[order[k]][0]);
+        const directDur = Math.max(1, matrix.durationsMin[order[k]][0]);
+        const extraKm = remDist - directDist;
+        const extraMin = remDur - directDur;
+        const maxExtraKm = Math.max(6, directDist * (constraints.maxDetourRatio - 1) + 3.5);
+        // Short-trip tolerance: neighbors 2–12 min from office won't be split into solo cabs
+        // solely because of 2 min stop service time pushing ride/direct above maxDetourRatio.
+        const withinDetour =
+          remDur / directDur <= constraints.maxDetourRatio || (directDur <= 12 && extraMin <= 12);
+        if (order.length > 1 && (!withinDetour || extraKm > maxExtraKm)) return false;
+        if (remDur > constraints.maxRideDurationMin) return false;
+        if (k < order.length - 1) {
+          remDist -= matrix.distancesKm[order[k]][order[k + 1]];
+          remDur -= matrix.durationsMin[order[k]][order[k + 1]] + constraints.serviceTimePerStopMin;
+        }
+      }
+    } else {
+      for (let k = 0; k < order.length; k++) {
+        const prev = k === 0 ? 0 : order[k - 1];
+        elapsedDist += matrix.distancesKm[prev][order[k]];
+        elapsedDur += matrix.durationsMin[prev][order[k]];
+        const directDist = Math.max(0.1, matrix.distancesKm[0][order[k]]);
+        const directDur = Math.max(1, matrix.durationsMin[0][order[k]]);
+        const extraKm = elapsedDist - directDist;
+        const extraMin = elapsedDur - directDur;
+        const maxExtraKm = Math.max(6, directDist * (constraints.maxDetourRatio - 1) + 3.5);
+        const withinDetour =
+          elapsedDur / directDur <= constraints.maxDetourRatio || (directDur <= 12 && extraMin <= 12);
+        if (order.length > 1 && (!withinDetour || extraKm > maxExtraKm)) return false;
+        if (elapsedDur > constraints.maxRideDurationMin) return false;
+        elapsedDur += constraints.serviceTimePerStopMin;
+      }
+    }
+    return true;
+  };
+
+  for (const pair of pairs) {
+    const rA = owner.get(pair.i);
+    const rB = owner.get(pair.j);
+    if (rA === undefined || rB === undefined || rA === rB) continue;
+    const routeA = routes[rA];
+    const routeB = routes[rB];
+    if (routeA.length === 0 || routeB.length === 0) continue;
+    if (routeA.length + routeB.length > capLimit) continue;
+
+    // Evaluate merging the two corridor chains (AB, BA, plus reversed variants) and optimize with 2-opt
+    const candidates = [
+      [...routeA, ...routeB],
+      [...routeB, ...routeA],
+      [...routeA, ...[...routeB].reverse()],
+      [...routeB, ...[...routeA].reverse()],
+    ];
+
+    const soloCostSum =
+      objCost(evaluateRouteMetrics(routeA, tripType, matrix, constraints.serviceTimePerStopMin)) +
+      objCost(evaluateRouteMetrics(routeB, tripType, matrix, constraints.serviceTimePerStopMin));
+
+    const soloDistSum =
+      evaluateRouteMetrics(routeA, tripType, matrix, constraints.serviceTimePerStopMin).totalDist +
+      evaluateRouteMetrics(routeB, tripType, matrix, constraints.serviceTimePerStopMin).totalDist;
+
+    let bestMerged: number[] | null = null;
+    let bestCost = Infinity;
+    let bestDist = Infinity;
+
+    for (const raw of candidates) {
+      const ordered =
+        raw.length > 2
+          ? twoOptOrder(raw, tripType, matrix, constraints.serviceTimePerStopMin, objCost)
+          : raw;
+      if (!respectsPerStopDetour(ordered)) continue;
+      const m = evaluateRouteMetrics(ordered, tripType, matrix, constraints.serviceTimePerStopMin);
+      const c = objCost(m);
+      if (c < bestCost) {
+        bestCost = c;
+        bestDist = m.totalDist;
+        bestMerged = ordered;
+      }
+    }
+
+    // Consolidate neighbors when the shared office-bound route genuinely saves road km
+    // (avoiding two solo cabs picking up employees 100m apart due to stop service time penalty)
+    // while strictly respecting capacity, max ride duration, and per-stop detour limits.
+    const vehicleDispatchSavings = 6.5;
+    if (bestMerged && bestDist <= soloDistSum - minSavingKm && bestCost < soloCostSum + vehicleDispatchSavings) {
+      routes[rA] = bestMerged;
+      routes[rB] = [];
+      for (const mIdx of bestMerged) owner.set(mIdx, rA);
+    }
+  }
+
+  return routes.filter((r) => r.length > 0);
+}
+
 export function solveRouteGroupsWithoutFleet(
   input: OptimizeInput,
   planId = 'plan-smart-groups',
@@ -816,25 +1014,15 @@ export function solveRouteGroupsWithoutFleet(
   const objCost = (m: ReturnType<typeof evaluateRouteMetrics>) =>
     wD * m.totalDist * 1.4 + wT * m.totalDur * 0.8 + wDet * (m.maxDetourRatio - 1) * 18;
 
-  // Sweep employees radially around the office so nearby corridors group naturally
-  const empItems = validEmployees
-    .map((emp, i) => ({
-      matrixIdx: i + 1,
-      emp,
-      distFromOffice: matrix.distancesKm[i + 1][0],
-      durFromOffice: matrix.durationsMin[i + 1][0],
-      angle: bearingFromOffice(office, emp),
-    }))
-    .sort((a, b) => a.angle - b.angle || b.distFromOffice - a.distFromOffice);
-
-  const groups: number[][] = [];
-
-  for (const item of empItems) {
-    const emp = item.emp;
+  // Filter employees whose direct home-to-office road duration exceeds the configured limit
+  const eligibleIndices: number[] = [];
+  for (let i = 0; i < validEmployees.length; i++) {
+    const mIdx = i + 1;
+    const emp = validEmployees[i];
     const directDur =
       tripType === 'pickup'
-        ? matrix.durationsMin[item.matrixIdx][0]
-        : matrix.durationsMin[0][item.matrixIdx];
+        ? matrix.durationsMin[mIdx][0]
+        : matrix.durationsMin[0][mIdx];
 
     if (directDur > constraints.maxRideDurationMin) {
       unassigned.push({
@@ -843,62 +1031,22 @@ export function solveRouteGroupsWithoutFleet(
         employeeName: emp.name,
         city: emp.city,
         reasonCode: 'exceeds_max_ride_duration',
-        reasonMessage: `Direct drive time (${Math.round(directDur)} min) exceeds max ride limit (${constraints.maxRideDurationMin} min).`,
+        reasonMessage: `Exceeds Maximum Ride Time: Direct road drive (${Math.round(directDur)} min) exceeds max ride limit (${constraints.maxRideDurationMin} min).`,
       });
       continue;
     }
-
-    let bestGroupIdx = -1;
-    let bestOrder: number[] = [];
-    let bestMarginal = Infinity;
-
-    for (let g = 0; g < groups.length; g++) {
-      const grp = groups[g];
-      if (grp.length >= capLimit) continue;
-
-      // Cluster cohesion guard (purely road-distance based, zero hardcoded area names!):
-      // Avoid merging distant pockets into a single cab when existing group stops are > 9 km away.
-      const minDistToGroup = Math.min(...grp.map((idx) => matrix.distancesKm[item.matrixIdx][idx]));
-      const avgDistToGroup =
-        grp.reduce((sum, idx) => sum + matrix.distancesKm[item.matrixIdx][idx], 0) / grp.length;
-      if (minDistToGroup > 9.0 && avgDistToGroup > 11.0) continue;
-
-      const baseMetrics = evaluateRouteMetrics(grp, tripType, matrix, constraints.serviceTimePerStopMin);
-      const baseCost = objCost(baseMetrics);
-
-      for (let pos = 0; pos <= grp.length; pos++) {
-        const candidate = [...grp.slice(0, pos), item.matrixIdx, ...grp.slice(pos)];
-        const m = evaluateRouteMetrics(candidate, tripType, matrix, constraints.serviceTimePerStopMin);
-        if (m.maxRideMin > constraints.maxRideDurationMin) continue;
-        if (candidate.length > 1 && m.maxDetourRatio > constraints.maxDetourRatio) continue;
-        const marginal = objCost(m) - baseCost;
-        // Encourage merging close neighbors rather than spawning excess solo cabs
-        if (marginal < bestMarginal && marginal < 24) {
-          bestMarginal = marginal;
-          bestGroupIdx = g;
-          bestOrder = candidate;
-        }
-      }
-    }
-
-    if (bestGroupIdx >= 0) {
-      groups[bestGroupIdx] = bestOrder;
-    } else {
-      // Spawn a new location group dynamically (NO vehicle registration needed!)
-      groups.push([item.matrixIdx]);
-    }
+    eligibleIndices.push(mIdx);
   }
 
-  // 2-opt TSP ordering inside every group
-  for (let g = 0; g < groups.length; g++) {
-    if (groups[g].length > 2) {
-      const opt = twoOptOrder(groups[g], tripType, matrix, constraints.serviceTimePerStopMin, objCost);
-      const m = evaluateRouteMetrics(opt, tripType, matrix, constraints.serviceTimePerStopMin);
-      if (m.maxRideMin <= constraints.maxRideDurationMin && m.maxDetourRatio <= constraints.maxDetourRatio) {
-        groups[g] = opt;
-      }
-    }
-  }
+  const groups = buildOfficeCentricCorridorGroups({
+    eligibleIndices,
+    capLimit,
+    tripType,
+    matrix,
+    constraints,
+    objCost,
+    minSavingKm: 0.75,
+  });
 
   const reportingMin = parseTimeToMinutes(shift.reportingTime);
   const endMin = parseTimeToMinutes(shift.endTime);
@@ -917,6 +1065,7 @@ export function solveRouteGroupsWithoutFleet(
 
     if (tripType === 'pickup') {
       let cursorOffset = -metrics.totalDur;
+      let remDistKm = metrics.totalDist;
       for (let k = 0; k < order.length; k++) {
         const mIdx = order[k];
         const emp = validEmployees[mIdx - 1];
@@ -928,7 +1077,10 @@ export function solveRouteGroupsWithoutFleet(
         const legDur =
           k < order.length - 1 ? matrix.durationsMin[mIdx][order[k + 1]] : matrix.durationsMin[mIdx][0];
         const rideMin = Math.round(Math.abs(cursorOffset));
+        const directDistKm = Number(matrix.distancesKm[mIdx][0].toFixed(2));
         const directMin = Math.max(1, Math.round(matrix.durationsMin[mIdx][0]));
+        const extraDetourKm = Number(Math.max(0, remDistKm - directDistKm).toFixed(2));
+        const extraDetourMin = Math.max(0, rideMin - directMin);
         const eta = addMinutesToDateAndTime(rosterDate, targetOfficeArrivalMin, cursorOffset);
 
         stops.push({
@@ -945,10 +1097,14 @@ export function solveRouteGroupsWithoutFleet(
           legDistanceKm: Number(legDist.toFixed(2)),
           legDurationMin: Math.round(legDur),
           cumulativeRideMin: rideMin,
+          directDistanceKm: directDistKm,
           directDurationMin: directMin,
+          extraDetourKm,
+          extraDetourMin,
           detourRatio: Number((rideMin / directMin).toFixed(2)),
           pickupStatus: 'pending',
         });
+        remDistKm = Math.max(0, remDistKm - legDist);
         cursorOffset += legDur + (k < order.length - 1 ? constraints.serviceTimePerStopMin : 0);
       }
 
@@ -993,6 +1149,7 @@ export function solveRouteGroupsWithoutFleet(
       };
     } else {
       let elapsed = 0;
+      let elapsedDistKm = 0;
       for (let k = 0; k < order.length; k++) {
         const mIdx = order[k];
         const prevIdx = k === 0 ? 0 : order[k - 1];
@@ -1003,7 +1160,11 @@ export function solveRouteGroupsWithoutFleet(
         const legDist = matrix.distancesKm[prevIdx][mIdx];
         const legDur = matrix.durationsMin[prevIdx][mIdx];
         elapsed += legDur;
+        elapsedDistKm += legDist;
+        const directDistKm = Number(matrix.distancesKm[0][mIdx].toFixed(2));
         const directMin = Math.max(1, Math.round(matrix.durationsMin[0][mIdx]));
+        const extraDetourKm = Number(Math.max(0, elapsedDistKm - directDistKm).toFixed(2));
+        const extraDetourMin = Math.max(0, Math.round(elapsed) - directMin);
         const eta = addMinutesToDateAndTime(rosterDate, dropStartMin, elapsed);
 
         stops.push({
@@ -1020,7 +1181,10 @@ export function solveRouteGroupsWithoutFleet(
           legDistanceKm: Number(legDist.toFixed(2)),
           legDurationMin: Math.round(legDur),
           cumulativeRideMin: Math.round(elapsed),
+          directDistanceKm: directDistKm,
           directDurationMin: directMin,
+          extraDetourKm,
+          extraDetourMin,
           detourRatio: Number((elapsed / directMin).toFixed(2)),
           pickupStatus: 'pending',
         });

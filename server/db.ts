@@ -547,6 +547,93 @@ function runMigrations() {
   ensureColumn('cab_routes', 'recommended_cab_capacity', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('cab_routes', 'cab_assignment_mode', "TEXT NOT NULL DEFAULT ''");
 
+  ensureColumn('employees', 'office_distance_km', 'REAL');
+  ensureColumn('employees', 'office_duration_min', 'REAL');
+  ensureColumn('employees', 'office_distance_provider', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'office_distance_updated_at', 'TEXT');
+
+  ensureColumn('route_stops', 'direct_distance_km', 'REAL');
+  ensureColumn('route_stops', 'extra_detour_km', 'REAL');
+  ensureColumn('route_stops', 'extra_detour_min', 'REAL');
+
+  ensureColumn('rosters', 'version_number', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('rosters', 'roster_number', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('rosters', 'routing_mode', "TEXT NOT NULL DEFAULT 'gps'");
+  ensureColumn('rosters', 'cab_capacity_mode', "TEXT NOT NULL DEFAULT 'auto'");
+
+  ensureColumn('cab_routes', 'routing_mode', "TEXT NOT NULL DEFAULT 'gps'");
+  ensureColumn('cab_routes', 'zone_label', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('cab_routes', 'optimized_stop_ids_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('cab_routes', 'is_manual_order', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'sequence_method', "TEXT NOT NULL DEFAULT ''");
+
+  // Safely migrate route_stops so lat/lng are nullable (provisional address-based routes never store fake coords!)
+  const stopCols = db.prepare('PRAGMA table_info(route_stops)').all() as { name: string; notnull: number }[];
+  const latCol = stopCols.find((c) => c.name === 'lat');
+  if (latCol && latCol.notnull === 1) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE route_stops_new (
+          id TEXT PRIMARY KEY,
+          route_id TEXT NOT NULL REFERENCES cab_routes(id) ON DELETE CASCADE,
+          roster_id TEXT NOT NULL REFERENCES rosters(id) ON DELETE CASCADE,
+          company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+          sequence INTEGER NOT NULL,
+          employee_id TEXT NOT NULL,
+          employee_code TEXT NOT NULL,
+          employee_name TEXT NOT NULL,
+          locality TEXT NOT NULL,
+          city TEXT NOT NULL,
+          lat REAL,
+          lng REAL,
+          eta_time TEXT NOT NULL,
+          eta_date TEXT NOT NULL,
+          leg_distance_km REAL NOT NULL,
+          leg_duration_min REAL NOT NULL,
+          cumulative_ride_min REAL NOT NULL,
+          direct_distance_km REAL,
+          direct_duration_min REAL NOT NULL,
+          extra_detour_km REAL,
+          extra_detour_min REAL,
+          detour_ratio REAL NOT NULL,
+          pickup_status TEXT NOT NULL DEFAULT 'pending',
+          mobile_masked TEXT,
+          original_address TEXT NOT NULL DEFAULT '',
+          phone TEXT NOT NULL DEFAULT '',
+          locality_group TEXT NOT NULL DEFAULT '',
+          location_source TEXT NOT NULL DEFAULT 'exact_gps'
+        );
+        INSERT INTO route_stops_new (
+          id, route_id, roster_id, company_id, sequence, employee_id, employee_code, employee_name,
+          locality, city, lat, lng, eta_time, eta_date, leg_distance_km, leg_duration_min,
+          cumulative_ride_min, direct_distance_km, direct_duration_min, extra_detour_km, extra_detour_min,
+          detour_ratio, pickup_status, mobile_masked
+        ) SELECT
+          id, route_id, roster_id, company_id, sequence, employee_id, employee_code, employee_name,
+          locality, city, lat, lng, eta_time, eta_date, leg_distance_km, leg_duration_min,
+          cumulative_ride_min, direct_distance_km, direct_duration_min, extra_detour_km, extra_detour_min,
+          detour_ratio, pickup_status, mobile_masked
+        FROM route_stops;
+        DROP TABLE route_stops;
+        ALTER TABLE route_stops_new RENAME TO route_stops;
+        CREATE INDEX IF NOT EXISTS idx_route_stops_route ON route_stops(route_id);
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  ensureColumn('route_stops', 'original_address', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('route_stops', 'phone', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('route_stops', 'locality_group', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('route_stops', 'location_source', "TEXT NOT NULL DEFAULT 'exact_gps'");
+
   // Upgrade the legacy initial Canary Yellow office row ONLY if it still carries the old default label
   const existingHq = db
     .prepare("SELECT id, name, address FROM offices WHERE id = 'off-mohali-hq' AND company_id = 'canary-yellow-logistics'")
@@ -737,6 +824,10 @@ function mapEmployee(r: Record<string, unknown>): EmployeeFull {
     verificationProvider: String(r.verification_provider || ''),
     verifiedDisplayName: String(r.verified_display_name || ''),
     verifiedAt: r.verified_at ? String(r.verified_at) : undefined,
+    officeDistanceKm: r.office_distance_km === null || r.office_distance_km === undefined ? undefined : Number(r.office_distance_km),
+    officeDurationMin: r.office_duration_min === null || r.office_duration_min === undefined ? undefined : Number(r.office_duration_min),
+    officeDistanceProvider: r.office_distance_provider ? String(r.office_distance_provider) : undefined,
+    officeDistanceUpdatedAt: r.office_distance_updated_at ? String(r.office_distance_updated_at) : undefined,
     preferredPickupWindow: r.preferred_pickup_window ? String(r.preferred_pickup_window) : undefined,
     pickupTime: String(r.pickup_time || ''),
     dropTime: String(r.drop_time || ''),
@@ -787,6 +878,8 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
       id: routeId,
       routeLabel: String(rt.route_label),
       routeName: rt.route_name ? String(rt.route_name) : undefined,
+      zoneLabel: rt.zone_label ? String(rt.zone_label) : undefined,
+      routingMode: (rt.routing_mode ? String(rt.routing_mode) : 'gps') as CabRoute['routingMode'],
       color: String(rt.color),
       vehicleId: String(rt.vehicle_id),
       vehicleNumber: String(rt.vehicle_number),
@@ -809,15 +902,22 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
         employeeCode: String(s.employee_code),
         employeeName: String(s.employee_name),
         locality: String(s.locality),
+        originalAddress: s.original_address ? String(s.original_address) : undefined,
+        phone: s.phone ? String(s.phone) : undefined,
+        localityGroup: s.locality_group ? String(s.locality_group) : undefined,
+        locationSource: (s.location_source ? String(s.location_source) : (s.lat !== null && s.lng !== null ? 'exact_gps' : 'address_estimate')) as CabRoute['stops'][0]['locationSource'],
         city: String(s.city),
-        lat: Number(s.lat),
-        lng: Number(s.lng),
+        lat: s.lat === null || s.lat === undefined ? null : Number(s.lat),
+        lng: s.lng === null || s.lng === undefined ? null : Number(s.lng),
         etaTime: String(s.eta_time),
         etaDate: String(s.eta_date),
         legDistanceKm: Number(s.leg_distance_km),
         legDurationMin: Number(s.leg_duration_min),
         cumulativeRideMin: Number(s.cumulative_ride_min),
+        directDistanceKm: s.direct_distance_km === null || s.direct_distance_km === undefined ? undefined : Number(s.direct_distance_km),
         directDurationMin: Number(s.direct_duration_min),
+        extraDetourKm: s.extra_detour_km === null || s.extra_detour_km === undefined ? undefined : Number(s.extra_detour_km),
+        extraDetourMin: s.extra_detour_min === null || s.extra_detour_min === undefined ? undefined : Number(s.extra_detour_min),
         detourRatio: Number(s.detour_ratio),
         pickupStatus: s.pickup_status as CabRoute['stops'][0]['pickupStatus'],
         mobileMasked: s.mobile_masked ? String(s.mobile_masked) : undefined,
@@ -830,11 +930,24 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
       tripStatus: rt.trip_status as CabRoute['tripStatus'],
       geometry,
       geometrySource: rt.geometry_source as CabRoute['geometrySource'],
+      optimizedStopIds: (() => {
+        try {
+          const parsed = JSON.parse(String(rt.optimized_stop_ids_json || '[]'));
+          return Array.isArray(parsed) && parsed.length > 0 ? parsed.map(String) : undefined;
+        } catch {
+          return undefined;
+        }
+      })(),
+      isManualOrder: Boolean(rt.is_manual_order),
+      sequenceMethod: rt.sequence_method ? (String(rt.sequence_method) as CabRoute['sequenceMethod']) : undefined,
     };
   });
 
   return {
     id: rosterId,
+    rosterNumber: r.roster_number ? String(r.roster_number) : undefined,
+    routingMode: (r.routing_mode ? String(r.routing_mode) : 'gps') as Roster['routingMode'],
+    cabSelectionMode: (r.cab_capacity_mode ? String(r.cab_capacity_mode) : 'auto') as Roster['cabSelectionMode'],
     companyId: String(r.company_id),
     officeId: String(r.office_id),
     officeName: String(r.office_name),
@@ -856,6 +969,7 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
     weights: JSON.parse(String(r.weights_json || '{}')),
     approvedBy: r.approved_by ? String(r.approved_by) : undefined,
     lockedAt: r.locked_at ? String(r.locked_at) : undefined,
+    versionNumber: Number(r.version_number) > 0 ? Number(r.version_number) : 1,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
@@ -1363,7 +1477,9 @@ export function upsertEmployeeDb(
       }
 
       const geoStatus =
-        verificationStatus === 'auto_verified' || verificationStatus === 'manually_verified'
+        verificationStatus === 'auto_verified' ||
+        verificationStatus === 'locality_verified' ||
+        verificationStatus === 'manually_verified'
           ? 'verified'
           : verificationStatus === 'failed'
           ? 'invalid'
@@ -1378,6 +1494,10 @@ export function upsertEmployeeDb(
           city=?, district=?, state=?, pin_code=?, pin_code_status=?, lat=?, lng=?, geocode_status=?,
           verification_status=?, verification_reason=?, verification_confidence=?, geocode_precision=?,
           verification_provider=?, verified_display_name=?, verified_at=?,
+          office_distance_km = CASE WHEN ? = 1 THEN NULL ELSE office_distance_km END,
+          office_duration_min = CASE WHEN ? = 1 THEN NULL ELSE office_duration_min END,
+          office_distance_provider = CASE WHEN ? = 1 THEN '' ELSE office_distance_provider END,
+          office_distance_updated_at = CASE WHEN ? = 1 THEN NULL ELSE office_distance_updated_at END,
           office_id=?, shift_id=?, service_type=?, status=?,
           pickup_time=?, drop_time=?, gender=?, department=?, special_instructions=?,
           updated_at=?
@@ -1411,6 +1531,10 @@ export function upsertEmployeeDb(
         (emp.verificationProvider || '').trim(),
         (emp.verifiedDisplayName || '').trim(),
         verifiedAt,
+        addressChanged ? 1 : 0,
+        addressChanged ? 1 : 0,
+        addressChanged ? 1 : 0,
+        addressChanged ? 1 : 0,
         emp.officeId || '',
         emp.shiftId || '',
         emp.serviceType || 'both',
@@ -1434,7 +1558,9 @@ export function upsertEmployeeDb(
         }
       }
       const geoStatus =
-        verificationStatus === 'auto_verified' || verificationStatus === 'manually_verified'
+        verificationStatus === 'auto_verified' ||
+        verificationStatus === 'locality_verified' ||
+        verificationStatus === 'manually_verified'
           ? 'verified'
           : verificationStatus === 'failed'
           ? 'invalid'
@@ -1552,8 +1678,20 @@ export function updateEmployeeVerificationDb(
   if (!existing) return null;
   const now = new Date().toISOString();
   const hasNewCoords = typeof patch.lat === 'number' && typeof patch.lng === 'number' && Number.isFinite(patch.lat) && Number.isFinite(patch.lng);
+  const nextLat = patch.lat === null ? null : hasNewCoords ? Number(patch.lat) : (typeof existing.lat === 'number' ? existing.lat : null);
+  const nextLng = patch.lng === null ? null : hasNewCoords ? Number(patch.lng) : (typeof existing.lng === 'number' ? existing.lng : null);
+  const oldLat = typeof existing.lat === 'number' ? existing.lat : null;
+  const oldLng = typeof existing.lng === 'number' ? existing.lng : null;
+  const coordsChanged =
+    (oldLat === null) !== (nextLat === null) ||
+    (oldLng === null) !== (nextLng === null) ||
+    (oldLat !== null && nextLat !== null && Math.abs(oldLat - nextLat) > 1e-6) ||
+    (oldLng !== null && nextLng !== null && Math.abs(oldLng - nextLng) > 1e-6);
+
   const geoStatus =
-    patch.verificationStatus === 'auto_verified' || patch.verificationStatus === 'manually_verified'
+    patch.verificationStatus === 'auto_verified' ||
+    patch.verificationStatus === 'locality_verified' ||
+    patch.verificationStatus === 'manually_verified'
       ? 'verified'
       : patch.verificationStatus === 'failed'
       ? 'invalid'
@@ -1561,6 +1699,7 @@ export function updateEmployeeVerificationDb(
   const nextPin = patch.pinCode !== undefined && patch.pinCode.trim() ? patch.pinCode.trim() : String(existing.pin_code || '');
   const nextPinStatus = patch.pinCodeStatus || String(existing.pin_code_status || (nextPin.length === 6 ? 'verified' : 'missing'));
   const verifiedAt = geoStatus === 'verified' ? now : (existing.verified_at ? String(existing.verified_at) : null);
+  const clearStaleDisplay = nextLat === null || nextLng === null;
 
   db.prepare(`
     UPDATE employees SET
@@ -1576,11 +1715,15 @@ export function updateEmployeeVerificationDb(
       verification_provider = ?,
       verified_display_name = ?,
       verified_at = ?,
+      office_distance_km = CASE WHEN ? = 1 THEN NULL ELSE office_distance_km END,
+      office_duration_min = CASE WHEN ? = 1 THEN NULL ELSE office_duration_min END,
+      office_distance_provider = CASE WHEN ? = 1 THEN '' ELSE office_distance_provider END,
+      office_distance_updated_at = CASE WHEN ? = 1 THEN NULL ELSE office_distance_updated_at END,
       updated_at = ?
     WHERE id = ? AND company_id = ?
   `).run(
-    patch.lat === null ? null : hasNewCoords ? Number(patch.lat) : (typeof existing.lat === 'number' ? existing.lat : null),
-    patch.lng === null ? null : hasNewCoords ? Number(patch.lng) : (typeof existing.lng === 'number' ? existing.lng : null),
+    nextLat,
+    nextLng,
     geoStatus,
     patch.verificationStatus,
     (patch.verificationReason || '').trim(),
@@ -1588,13 +1731,27 @@ export function updateEmployeeVerificationDb(
     patch.geocodePrecision || String(existing.geocode_precision || 'unknown'),
     nextPin,
     nextPinStatus,
-    patch.verificationProvider || String(existing.verification_provider || ''),
-    patch.verifiedDisplayName || String(existing.verified_display_name || ''),
+    patch.verificationProvider !== undefined ? patch.verificationProvider : String(existing.verification_provider || ''),
+    clearStaleDisplay ? (patch.verifiedDisplayName || '') : (patch.verifiedDisplayName !== undefined ? patch.verifiedDisplayName : String(existing.verified_display_name || '')),
     verifiedAt,
+    coordsChanged ? 1 : 0,
+    coordsChanged ? 1 : 0,
+    coordsChanged ? 1 : 0,
+    coordsChanged ? 1 : 0,
     now,
     employeeId,
     companyId
   );
+
+  if (coordsChanged || String(existing.verification_status || '') !== patch.verificationStatus) {
+    logAudit(
+      companyId,
+      patch.verificationProvider === 'manual_map_pin' || patch.verificationStatus === 'manually_verified' ? 'manual_pin' : 'geocoder',
+      'employee.verification_updated',
+      String(existing.full_name || employeeId),
+      `${String(existing.verification_status || 'unknown')} -> ${patch.verificationStatus}${nextLat !== null && nextLng !== null ? ` (${nextLat.toFixed(5)}, ${nextLng.toFixed(5)})` : ' (coords cleared)'}`
+    );
+  }
 
   const updated = db.prepare('SELECT * FROM employees WHERE id = ? AND company_id = ?').get(employeeId, companyId) as Record<string, unknown>;
   return mapEmployee(updated);
@@ -1692,14 +1849,23 @@ export function saveVerifiedEmployeesTransaction(
         continue;
       }
 
-      const isAuto = !code || /^(AUTO|IDP|PENDING)-[A-Z0-9]+$/i.test(code);
-      if (!code) {
-        code = `AUTO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const rawCode = (rec.employeeCode || '').trim();
+      const isPlaceholder = !rawCode || /^(IDP|PENDING)-[A-Z0-9]+$/i.test(rawCode);
+      if (isPlaceholder) {
+        let candidate = `AUTO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        while (
+          db
+            .prepare('SELECT 1 FROM employees WHERE company_id = ? AND lower(employee_code) = lower(?)')
+            .get(companyId, candidate)
+        ) {
+          candidate = `AUTO-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        }
+        code = candidate;
         autoSeq++;
       }
 
-      // Check existing by official employee code only (never collide on optional/auto IDs)
-      const existingByCode = !isAuto
+      // Always check existing by submitted employee code (including AUTO-... codes) to prevent UNIQUE constraint 500 errors
+      const existingByCode = !isPlaceholder
         ? (db
             .prepare('SELECT id, full_name FROM employees WHERE company_id = ? AND lower(employee_code) = lower(?)')
             .get(companyId, code) as { id: string; full_name: string } | undefined)
@@ -1719,7 +1885,9 @@ export function saveVerifiedEmployeesTransaction(
         ? 'auto_verified'
         : 'needs_review';
       const geoStatus =
-        verificationStatus === 'auto_verified' || verificationStatus === 'manually_verified'
+        verificationStatus === 'auto_verified' ||
+        verificationStatus === 'locality_verified' ||
+        verificationStatus === 'manually_verified'
           ? 'verified'
           : verificationStatus === 'failed'
           ? 'invalid'
@@ -1912,9 +2080,60 @@ export function restoreEmployeeDb(companyId: string, id: string, actorEmail = 'a
 }
 
 export function deleteRosterDb(companyId: string, rosterId: string, actorEmail = 'admin'): boolean {
+  const existing = db
+    .prepare('SELECT status FROM rosters WHERE id = ? AND company_id = ?')
+    .get(rosterId, companyId) as { status?: string } | undefined;
+  if (!existing) return false;
+  if (existing.status === 'approved' || existing.status === 'locked') {
+    throw new Error(`Cannot delete an ${existing.status} roster. Historical approved and locked rosters are preserved.`);
+  }
   const res = db.prepare('DELETE FROM rosters WHERE id = ? AND company_id = ?').run(rosterId, companyId);
   if (res.changes > 0) logAudit(companyId, actorEmail, 'roster.deleted', rosterId);
   return res.changes > 0;
+}
+
+export function getNextRosterVersionDb(
+  companyId: string,
+  officeId: string,
+  shiftId: string,
+  rosterDate: string,
+  tripType: 'pickup' | 'drop'
+): number {
+  const row = db
+    .prepare(
+      'SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM rosters WHERE company_id = ? AND office_id = ? AND shift_id = ? AND roster_date = ? AND trip_type = ?'
+    )
+    .get(companyId, officeId, shiftId, rosterDate, tripType) as { max_ver?: number } | undefined;
+  return Number(row?.max_ver || 0) + 1;
+}
+
+export function updateEmployeeOfficeDistancesDb(
+  companyId: string,
+  updates: Array<{ id: string; distanceKm: number; durationMin: number; provider: string }>
+): number {
+  if (updates.length === 0) return 0;
+  const now = new Date().toISOString();
+  let count = 0;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const stmt = db.prepare(`
+      UPDATE employees SET
+        office_distance_km = ?,
+        office_duration_min = ?,
+        office_distance_provider = ?,
+        office_distance_updated_at = ?,
+        updated_at = ?
+      WHERE id = ? AND company_id = ?
+    `);
+    for (const u of updates) {
+      count += Number(stmt.run(u.distanceKm, u.durationMin, u.provider, now, now, u.id, companyId).changes);
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  return count;
 }
 
 export function bulkUpdateEmployeeShiftDb(companyId: string, ids: string[], shiftId: string): number {
@@ -2118,6 +2337,27 @@ export function completeRouteJobDb(id: string, data: { status: 'completed' | 'fa
 
 export function saveRosterDb(roster: Roster): Roster {
   const now = new Date().toISOString();
+  const existingRow = db
+    .prepare('SELECT status, version_number FROM rosters WHERE id = ? AND company_id = ?')
+    .get(roster.id, roster.companyId) as { status?: string; version_number?: number } | undefined;
+  if (existingRow && (existingRow.status === 'approved' || existingRow.status === 'locked')) {
+    throw new Error(`Cannot overwrite an ${existingRow.status} roster. Generate a new draft version instead.`);
+  }
+  const versionNumber =
+    roster.versionNumber && roster.versionNumber > 0
+      ? roster.versionNumber
+      : existingRow?.version_number && existingRow.version_number > 0
+      ? existingRow.version_number
+      : getNextRosterVersionDb(roster.companyId, roster.officeId, roster.shiftId, roster.rosterDate, roster.tripType);
+
+  const datePart = String(roster.rosterDate || '').replace(/-/g, '') || 'DATE';
+  const shiftPart = String(roster.shiftName || 'SH').replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'SH';
+  const tripPart = roster.tripType === 'drop' ? 'D' : 'P';
+  const rosterNumber =
+    roster.rosterNumber && roster.rosterNumber.trim()
+      ? roster.rosterNumber.trim()
+      : `SC-${datePart}-${shiftPart}-${tripPart}-V${versionNumber}`;
+
   db.exec('BEGIN IMMEDIATE;');
   try {
     db.prepare('DELETE FROM route_stops WHERE roster_id = ?').run(roster.id);
@@ -2129,8 +2369,9 @@ export function saveRosterDb(roster: Roster): Roster {
         id, company_id, office_id, office_name, shift_id, shift_name, shift_crosses_midnight,
         roster_date, trip_type, status, routing_provider, solver_engine,
         total_employees, assigned_employees, total_distance_km, total_duration_min,
-        unassigned_json, constraints_json, weights_json, approved_by, locked_at, created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        unassigned_json, constraints_json, weights_json, approved_by, locked_at, version_number,
+        roster_number, routing_mode, cab_capacity_mode, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run(
       roster.id,
       roster.companyId,
@@ -2153,26 +2394,33 @@ export function saveRosterDb(roster: Roster): Roster {
       JSON.stringify(roster.weights || {}),
       roster.approvedBy || null,
       roster.lockedAt || null,
+      versionNumber,
+      rosterNumber,
+      roster.routingMode || 'gps',
+      roster.cabSelectionMode || 'auto',
       roster.createdAt || now,
       now
     );
 
     const routeStmt = db.prepare(`
       INSERT INTO cab_routes (
-        id, roster_id, company_id, route_label, route_name, color, vehicle_id, vehicle_number, vehicle_type, capacity,
+        id, roster_id, company_id, route_label, route_name, zone_label, routing_mode, color, vehicle_id, vehicle_number, vehicle_type, capacity,
         recommended_cab_type, recommended_cab_capacity, cab_assignment_mode,
         vendor_id, vendor_name, driver_id, driver_name, driver_phone, office_id, office_name, trip_type,
         total_distance_km, total_duration_min, office_arrival_time, office_arrival_date,
-        utilization_percent, trip_status, geometry_json, geometry_source, sort_order
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        utilization_percent, trip_status, geometry_json, geometry_source,
+        optimized_stop_ids_json, is_manual_order, sequence_method, sort_order
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
 
     const stopStmt = db.prepare(`
       INSERT INTO route_stops (
         id, route_id, roster_id, company_id, sequence, employee_id, employee_code, employee_name,
-        locality, city, lat, lng, eta_time, eta_date, leg_distance_km, leg_duration_min,
-        cumulative_ride_min, direct_duration_min, detour_ratio, pickup_status, mobile_masked
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        locality, original_address, phone, locality_group, location_source,
+        city, lat, lng, eta_time, eta_date, leg_distance_km, leg_duration_min,
+        cumulative_ride_min, direct_distance_km, direct_duration_min, extra_detour_km, extra_detour_min,
+        detour_ratio, pickup_status, mobile_masked
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
 
     const usedRouteIds = new Set<string>();
@@ -2193,6 +2441,8 @@ export function saveRosterDb(roster: Roster): Roster {
         roster.companyId,
         rt.routeLabel,
         rt.routeName || '',
+        rt.zoneLabel || '',
+        rt.routingMode || roster.routingMode || 'gps',
         rt.color,
         rt.vehicleId || '',
         rt.vehicleNumber || '',
@@ -2217,9 +2467,13 @@ export function saveRosterDb(roster: Roster): Roster {
         rt.tripStatus,
         JSON.stringify(rt.geometry || []),
         rt.geometrySource || 'osrm',
+        JSON.stringify(rt.optimizedStopIds || rt.stops.map((s) => s.employeeId)),
+        rt.isManualOrder ? 1 : 0,
+        rt.sequenceMethod || '',
         idx
       );
       rt.stops.forEach((s) => {
+        const hasCoords = typeof s.lat === 'number' && typeof s.lng === 'number' && Number.isFinite(s.lat) && Number.isFinite(s.lng);
         stopStmt.run(
           `stp-${persistedRouteId}-${s.employeeId}-${s.sequence}`,
           persistedRouteId,
@@ -2230,15 +2484,22 @@ export function saveRosterDb(roster: Roster): Roster {
           s.employeeCode,
           s.employeeName,
           s.locality,
+          s.originalAddress || '',
+          s.phone || '',
+          s.localityGroup || rt.zoneLabel || '',
+          s.locationSource || (hasCoords ? 'exact_gps' : 'address_estimate'),
           s.city,
-          s.lat,
-          s.lng,
+          hasCoords ? s.lat! : null,
+          hasCoords ? s.lng! : null,
           s.etaTime,
           s.etaDate,
           s.legDistanceKm,
           s.legDurationMin,
           s.cumulativeRideMin,
+          s.directDistanceKm ?? null,
           s.directDurationMin,
+          s.extraDetourKm ?? null,
+          s.extraDetourMin ?? null,
           s.detourRatio,
           s.pickupStatus || 'pending',
           s.mobileMasked || null

@@ -48,6 +48,7 @@ export const AddressVerificationView: React.FC = () => {
     done: number;
     total: number;
     autoVerified: number;
+    localityVerified: number;
     approximate: number;
     needsReview: number;
     failed: number;
@@ -71,6 +72,7 @@ export const AddressVerificationView: React.FC = () => {
   const counts = useMemo(() => {
     const out: Record<EmployeeVerificationStatus, number> = {
       auto_verified: 0,
+      locality_verified: 0,
       manually_verified: 0,
       approximate: 0,
       needs_review: 0,
@@ -78,6 +80,36 @@ export const AddressVerificationView: React.FC = () => {
     };
     for (const e of employees) out[resolveEmployeeVerificationStatus(e)] += 1;
     return out;
+  }, [employees]);
+
+  const coordShareMeta = useMemo(() => {
+    const buckets = new Map<string, EmployeeFull[]>();
+    for (const e of employees) {
+      if (typeof e.lat !== 'number' || typeof e.lng !== 'number' || !Number.isFinite(e.lat) || !Number.isFinite(e.lng)) continue;
+      const key = `${e.lat.toFixed(4)},${e.lng.toFixed(4)}`;
+      const list = buckets.get(key) || [];
+      list.push(e);
+      buckets.set(key, list);
+    }
+    const meta: Record<string, { type: 'shared_home' | 'different_addresses'; count: number }> = {};
+    for (const [, list] of buckets) {
+      if (list.length < 2) continue;
+      const normAddrs = new Set(
+        list.map((e) =>
+          `${e.address?.houseNumber || ''} ${e.address?.buildingName || ''} ${e.address?.sector || ''} ${e.address?.addressLine || e.locality || ''}`
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '')
+        )
+      );
+      const isSharedHome = normAddrs.size === 1;
+      for (const e of list) {
+        meta[e.id] = {
+          type: isSharedHome ? 'shared_home' : 'different_addresses',
+          count: list.length,
+        };
+      }
+    }
+    return meta;
   }, [employees]);
 
   const filtered = useMemo(() => {
@@ -166,8 +198,11 @@ export const AddressVerificationView: React.FC = () => {
     }
     const p = data.primary as AddressSuggestion;
     const strict: EmployeeVerificationStatus = p.strictStatus || 'needs_review';
-    const acceptCoords = strict !== 'failed';
-    const acceptPin = (strict === 'auto_verified' || strict === 'approximate') && Boolean(p.pinCode);
+    const acceptCoords =
+      (strict === 'auto_verified' || strict === 'locality_verified' || strict === 'approximate') &&
+      p.precision !== 'city' &&
+      p.precision !== 'unknown';
+    const acceptPin = acceptCoords && Boolean(p.pinCode);
     await apiFetch(
       `/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(emp.id)}/verification`,
       {
@@ -183,7 +218,7 @@ export const AddressVerificationView: React.FC = () => {
           pinCode: acceptPin ? p.pinCode : undefined,
           pinCodeStatus: acceptPin ? (p.pinCodeStatus || undefined) : undefined,
           verificationProvider: p.provider,
-          verifiedDisplayName: p.displayName,
+          verifiedDisplayName: acceptCoords ? p.displayName : '',
         }),
       }
     );
@@ -236,45 +271,60 @@ export const AddressVerificationView: React.FC = () => {
       return st !== 'manually_verified';
     });
     if (targets.length === 0) {
-      showToast(onlyFailed ? 'No failed or unreviewed addresses left.' : 'All employees are already Manually Verified.', 'info');
+      showToast(onlyFailed ? 'No failed or unreviewed addresses left.' : 'All employees are already Manually Confirmed.', 'info');
       return;
     }
     cancelRef.current = false;
     setBatchRunning(true);
-    const prog = {
+    setBatchProgress({
       done: 0,
       total: targets.length,
       autoVerified: 0,
+      localityVerified: 0,
       approximate: 0,
       needsReview: 0,
       failed: 0,
-      currentName: '',
-    };
-    setBatchProgress({ ...prog });
-    for (const emp of targets) {
-      if (cancelRef.current) break;
-      prog.currentName = emp.name;
-      setBatchProgress({ ...prog });
-      try {
-        const strict = await verifyEmployee(emp);
-        if (strict === 'auto_verified') prog.autoVerified += 1;
-        else if (strict === 'approximate') prog.approximate += 1;
-        else if (strict === 'failed') prog.failed += 1;
-        else prog.needsReview += 1;
-      } catch {
-        prog.failed += 1;
+      currentName: `Processing ${targets.length} addresses on server...`,
+    });
+    try {
+      const res = await apiFetch(
+        `/api/companies/${encodeURIComponent(activeCompanyId)}/employees/bulk-verify`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
+          body: JSON.stringify({
+            onlyFailedOrReview: onlyFailed,
+            includeFailed: true,
+            officeId: offices[0]?.id || '',
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Bulk verification failed.');
       }
-      prog.done += 1;
-      setBatchProgress({ ...prog });
-      if (!cancelRef.current && prog.done < prog.total) {
-        await new Promise((r) => setTimeout(r, 250));
-      }
+      setBatchProgress({
+        done: data.processed ?? targets.length,
+        total: data.processed ?? targets.length,
+        autoVerified: data.verified ?? 0,
+        localityVerified: data.localityVerified ?? 0,
+        approximate: data.approximate ?? 0,
+        needsReview: data.needsReview ?? 0,
+        failed: data.failed ?? 0,
+        currentName: 'Done',
+      });
+      await refreshWorkspace(activeCompanyId);
+      const isPartial = Boolean(data.partialFailure) || (data.failed ?? 0) > 0 || (data.needsReview ?? 0) > 0;
+      showToast(
+        `Processed ${data.processed ?? targets.length} employee(s): ${data.verified ?? 0} exact, ${data.localityVerified ?? 0} locality, ${data.approximate ?? 0} approximate, ${data.needsReview ?? 0} needs review, ${data.failed ?? 0} failed.`,
+        isPartial ? 'info' : 'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Bulk verification failed.', 'error');
+      setBatchProgress(null);
+    } finally {
+      setBatchRunning(false);
     }
-    setBatchRunning(false);
-    await refreshWorkspace(activeCompanyId);
-    showToast(
-      `Batch complete (${prog.done}/${prog.total}): ${prog.autoVerified} auto-verified, ${prog.approximate} approximate, ${prog.needsReview} needs review, ${prog.failed} failed.`
-    );
   };
 
   const openPinModal = (emp: EmployeeFull) => {
@@ -284,15 +334,17 @@ export const AddressVerificationView: React.FC = () => {
     setPendingPin(null);
   };
 
-  const handleSearchPin = async () => {
-    if (!pinTarget || !pinAddressText.trim()) return;
+  const handleSearchPin = async (overrideQuery?: string) => {
+    const qText = (overrideQuery ?? pinAddressText).trim();
+    if (!pinTarget || !qText) return;
+    if (overrideQuery) setPinAddressText(overrideQuery);
     const refOffice = offices.find((o) => o.id === pinTarget.officeId) || offices[0];
     try {
       const res = await apiFetch('/api/geocode/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          query: pinAddressText.trim(),
+          query: qText,
           expectedCity: pinTarget.city || undefined,
           expectedState: pinTarget.address?.state || undefined,
           expectedPinCode: pinTarget.address?.pinCode || undefined,
@@ -310,6 +362,17 @@ export const AddressVerificationView: React.FC = () => {
     } catch {
       showToast('Search failed.', 'error');
     }
+  };
+
+  const buildShorterLocalityQuery = (emp: EmployeeFull): string => {
+    const sector = emp.address?.sector || '';
+    const loc = emp.locality || '';
+    const cleaned = [sector, loc]
+      .find((part) => part && part.trim())
+      ?.replace(/\b(?:h\.?\s*no\.?|house\s*no\.?|flat\s*no\.?|plot\s*no\.?|#|shop\s*no\.?|floor|room)\s*[a-z0-9\-\/]+,?\s*/gi, '')
+      .replace(/\b(?:near|opp\.?|opposite|behind|beside)\b[^,]*/gi, '')
+      .trim() || '';
+    return [cleaned, emp.city, emp.address?.state, 'India'].filter(Boolean).join(', ');
   };
 
   const handlePickMap = async (coords: { lat: number; lng: number }) => {
@@ -427,8 +490,8 @@ export const AddressVerificationView: React.FC = () => {
         </div>
       </div>
 
-      {/* 5-State Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {/* 6-State Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <button
           onClick={() => setStatusFilter('all')}
           className={`rounded-lg border p-3 text-left cursor-pointer ${statusFilter === 'all' ? 'border-[#0B1F3A] bg-slate-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
@@ -436,7 +499,7 @@ export const AddressVerificationView: React.FC = () => {
           <div className="text-[11px] font-medium text-slate-500">All Employees</div>
           <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{employees.length}</div>
         </button>
-        {(['auto_verified', 'manually_verified', 'approximate', 'needs_review', 'failed'] as EmployeeVerificationStatus[]).map((st) => (
+        {(['auto_verified', 'locality_verified', 'manually_verified', 'approximate', 'needs_review', 'failed'] as EmployeeVerificationStatus[]).map((st) => (
           <button
             key={st}
             onClick={() => setStatusFilter(statusFilter === st ? 'all' : st)}
@@ -458,7 +521,7 @@ export const AddressVerificationView: React.FC = () => {
             </div>
             <div className="flex items-center gap-3">
               <span className="font-mono text-[11px] text-slate-700">
-                Auto: {batchProgress.autoVerified} · Approx: {batchProgress.approximate} · Review: {batchProgress.needsReview} · Failed: {batchProgress.failed}
+                Exact: {batchProgress.autoVerified} · Locality: {batchProgress.localityVerified} · Approx: {batchProgress.approximate} · Review: {batchProgress.needsReview} · Failed: {batchProgress.failed}
               </span>
               {batchRunning ? (
                 <button
@@ -559,6 +622,17 @@ export const AddressVerificationView: React.FC = () => {
                     {emp.geocodePrecision && emp.geocodePrecision !== 'unknown' && (
                       <div className="font-sans text-[10px] text-slate-400">{PRECISION_LABELS[emp.geocodePrecision]}</div>
                     )}
+                    {coordShareMeta[emp.id] && (
+                      <div
+                        className={`mt-0.5 font-sans text-[10px] font-medium ${
+                          coordShareMeta[emp.id].type === 'shared_home' ? 'text-teal-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {coordShareMeta[emp.id].type === 'shared_home'
+                          ? `Shared Home (${coordShareMeta[emp.id].count})`
+                          : `Shared Coords (${coordShareMeta[emp.id].count} diff addrs)`}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center gap-1.5">
@@ -609,8 +683,8 @@ export const AddressVerificationView: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex gap-2">
-              <div className="flex-1">
+            <div className="flex flex-wrap gap-2">
+              <div className="min-w-[240px] flex-1">
                 <AddressAutocomplete
                   value={pinAddressText}
                   expectedCity={pinTarget.city}
@@ -626,6 +700,24 @@ export const AddressVerificationView: React.FC = () => {
               >
                 Search Candidates
               </button>
+              <button
+                type="button"
+                onClick={() => void handleSearchPin(buildShorterLocalityQuery(pinTarget))}
+                className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+              >
+                Search Shorter Locality
+              </button>
+            </div>
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+              <span className="font-semibold text-[#0B1F3A]">Original Address:</span>{' '}
+              {[pinTarget.address?.addressLine, pinTarget.locality, pinTarget.city, pinTarget.address?.state, pinTarget.address?.pinCode]
+                .filter(Boolean)
+                .join(', ')}
+              {pinTarget.verifiedDisplayName && (
+                <div className="mt-0.5">
+                  <span className="font-semibold text-[#0B1F3A]">Current Saved Match:</span> {pinTarget.verifiedDisplayName}
+                </div>
+              )}
             </div>
 
             {pinCandidates.length > 0 && (
@@ -681,7 +773,7 @@ export const AddressVerificationView: React.FC = () => {
                     disabled={savingPin}
                     className="rounded-md bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
                   >
-                    {savingPin ? 'Saving...' : 'Confirm & Save as Manually Verified'}
+                    {savingPin ? 'Saving...' : 'Confirm & Save as Manually Confirmed'}
                   </button>
                   <button
                     onClick={() => setPendingPin(null)}
@@ -693,7 +785,7 @@ export const AddressVerificationView: React.FC = () => {
               </div>
             ) : (
               <div className="text-[11px] text-slate-500">
-                Click the exact pickup point on the map above, then explicitly confirm to save it as Manually Verified.
+                Click or drag the marker to the exact pickup point on the map above, then confirm to save it as Manually Confirmed.
               </div>
             )}
           </div>

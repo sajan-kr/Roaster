@@ -139,12 +139,14 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
     done: number;
     total: number;
     autoVerified: number;
+    localityVerified: number;
     approximate: number;
     needsReview: number;
     failed: number;
     currentName: string;
   } | null>(null);
   const cancelBatchRef = useRef(false);
+  const [showDuplicates, setShowDuplicates] = useState(false);
 
   const assignedMap = useMemo(() => {
     const map = new Map<string, { routeLabel: string; rosterDate: string; shiftName: string; vehicleNumber: string }>();
@@ -206,6 +208,50 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
       unassigned: Math.max(0, employees.length - assignedCount),
     };
   }, [employees, assignedMap]);
+
+  const duplicateGroups = useMemo(() => {
+    const byKey = new Map<string, { label: string; reason: string; members: EmployeeFull[] }>();
+    const phoneMap = new Map<string, EmployeeFull[]>();
+    for (const e of employees) {
+      const p = normalizePhone(e.address?.mobile || '');
+      if (p.length >= 7) {
+        const arr = phoneMap.get(p) || [];
+        arr.push(e);
+        phoneMap.set(p, arr);
+      }
+    }
+    const groupedIds = new Set<string>();
+    for (const [phone, members] of phoneMap.entries()) {
+      if (members.length >= 2) {
+        byKey.set(`phone:${phone}`, {
+          label: members[0].name,
+          reason: `Same mobile (${phone})`,
+          members,
+        });
+        for (const m of members) groupedIds.add(m.id);
+      }
+    }
+    const nameMap = new Map<string, EmployeeFull[]>();
+    for (const e of employees) {
+      if (groupedIds.has(e.id)) continue;
+      const n = e.name.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (n.length >= 4) {
+        const arr = nameMap.get(n) || [];
+        arr.push(e);
+        nameMap.set(n, arr);
+      }
+    }
+    for (const [name, members] of nameMap.entries()) {
+      if (members.length >= 2) {
+        byKey.set(`name:${name}`, {
+          label: members[0].name,
+          reason: 'Same full name',
+          members,
+        });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [employees]);
 
   const filtered = useMemo(() => {
     return employees.filter((e) => {
@@ -318,7 +364,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
       if (!prev) return prev;
       return {
         ...prev,
-        ...(geoRelevantChange && (prev.verificationStatus === 'auto_verified' || prev.verificationStatus === 'manually_verified')
+        ...(geoRelevantChange &&
+        (prev.verificationStatus === 'auto_verified' ||
+          prev.verificationStatus === 'locality_verified' ||
+          prev.verificationStatus === 'manually_verified')
           ? {
               lat: undefined,
               lng: undefined,
@@ -370,31 +419,35 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
   const applyCandidateToEditing = (s: AddressSuggestion) => {
     const strict = s.strictStatus || 'needs_review';
+    const acceptCoords =
+      (strict === 'auto_verified' || strict === 'locality_verified' || strict === 'approximate') &&
+      s.precision !== 'city' &&
+      s.precision !== 'unknown';
     setEditing((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
-        city: s.city || prev.city,
-        locality: s.sectorLocality || prev.locality || prev.address?.addressLine || '',
-        lat: s.lat,
-        lng: s.lng,
+        city: acceptCoords ? (s.city || prev.city) : prev.city,
+        locality: acceptCoords ? (s.sectorLocality || prev.locality || prev.address?.addressLine || '') : (prev.locality || ''),
+        lat: acceptCoords ? s.lat : undefined,
+        lng: acceptCoords ? s.lng : undefined,
         geocodeStatus: verificationToLegacyGeocodeStatus(strict),
         verificationStatus: strict,
         verificationReason: s.verificationReason || '',
         verificationConfidence: s.confidence || 'low',
-        geocodePrecision: s.precision || 'unknown',
-        pinCodeStatus: s.pinCodeStatus || (s.pinCode ? 'verified' : 'missing'),
+        geocodePrecision: acceptCoords ? (s.precision || 'unknown') : 'unknown',
+        pinCodeStatus: acceptCoords ? (s.pinCodeStatus || (s.pinCode ? 'verified' : 'missing')) : prev.pinCodeStatus,
         verificationProvider: s.provider,
-        verifiedDisplayName: s.displayName,
+        verifiedDisplayName: acceptCoords ? s.displayName : '',
         verifiedAt: new Date().toISOString(),
         address: prev.address
           ? {
               ...prev.address,
-              city: s.city || prev.city,
-              state: s.state || prev.address.state,
-              district: s.district || prev.address.district,
-              sector: s.sectorLocality || prev.address.sector,
-              pinCode: s.pinCode || prev.address.pinCode,
+              city: acceptCoords ? (s.city || prev.city) : prev.city,
+              state: acceptCoords ? (s.state || prev.address.state) : prev.address.state,
+              district: acceptCoords ? (s.district || prev.address.district) : prev.address.district,
+              sector: acceptCoords ? (s.sectorLocality || prev.address.sector) : prev.address.sector,
+              pinCode: acceptCoords ? (s.pinCode || prev.address.pinCode) : prev.address.pinCode,
             }
           : undefined,
       };
@@ -581,118 +634,59 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
     if (batchRunning || employees.length === 0) return;
     const targets = employees.filter((e) => resolveEmployeeVerificationStatus(e) !== 'manually_verified');
     if (targets.length === 0) {
-      showToast('All employees are already Manually Verified.', 'info');
+      showToast('All employees are already Manually Confirmed.', 'info');
       return;
     }
 
     cancelBatchRef.current = false;
     setBatchRunning(true);
-    const progress = {
+    setBatchProgress({
       done: 0,
       total: targets.length,
       autoVerified: 0,
+      localityVerified: 0,
       approximate: 0,
       needsReview: 0,
       failed: 0,
-      currentName: '',
-    };
-    setBatchProgress({ ...progress });
+      currentName: `Processing ${targets.length} addresses on server...`,
+    });
 
-    for (const emp of targets) {
-      if (cancelBatchRef.current) break;
-      progress.currentName = emp.name;
-      setBatchProgress({ ...progress });
-      const refOffice = offices.find((o) => o.id === emp.officeId) || offices[0];
-      const q = buildEmployeeQuery(emp);
-
-      try {
-        if (q.length < 4) {
-          await apiFetch(
-            `/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(emp.id)}/verification`,
-            {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
-              body: JSON.stringify({
-                verificationStatus: 'failed',
-                verificationReason: 'Address is too short or missing locality/city.',
-                geocodePrecision: 'unknown',
-              }),
-            }
-          );
-          progress.failed += 1;
-        } else {
-          const res = await apiFetch('/api/geocode/verify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              query: q,
-              expectedCity: emp.city || undefined,
-              expectedState: emp.address?.state || undefined,
-              expectedPinCode: emp.address?.pinCode || undefined,
-              expectedLocality: emp.address?.sector || emp.locality || undefined,
-              referenceLat: refOffice?.lat,
-              referenceLng: refOffice?.lng,
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data.primary) {
-            await apiFetch(
-              `/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(emp.id)}/verification`,
-              {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
-                body: JSON.stringify({
-                  verificationStatus: 'failed',
-                  verificationReason: data.verificationReason || data.error || 'No geocoding match found.',
-                  geocodePrecision: 'unknown',
-                }),
-              }
-            );
-            progress.failed += 1;
-          } else {
-            const p = data.primary as AddressSuggestion;
-            const strict: EmployeeVerificationStatus = p.strictStatus || 'needs_review';
-            await apiFetch(
-              `/api/companies/${encodeURIComponent(activeCompanyId)}/employees/${encodeURIComponent(emp.id)}/verification`,
-              {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
-                body: JSON.stringify({
-                  lat: p.lat,
-                  lng: p.lng,
-                  verificationStatus: strict,
-                  verificationReason: p.verificationReason || '',
-                  verificationConfidence: p.confidence || 'low',
-                  geocodePrecision: p.precision || 'unknown',
-                  pinCode: p.pinCode || undefined,
-                  pinCodeStatus: p.pinCodeStatus || undefined,
-                  verificationProvider: p.provider,
-                  verifiedDisplayName: p.displayName,
-                }),
-              }
-            );
-            if (strict === 'auto_verified') progress.autoVerified += 1;
-            else if (strict === 'approximate') progress.approximate += 1;
-            else if (strict === 'failed') progress.failed += 1;
-            else progress.needsReview += 1;
-          }
+    try {
+      const res = await apiFetch(
+        `/api/companies/${encodeURIComponent(activeCompanyId)}/employees/bulk-verify`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
+          body: JSON.stringify({
+            includeFailed: true,
+            officeId: officeFilter !== 'all' ? officeFilter : offices[0]?.id || '',
+          }),
         }
-      } catch {
-        progress.failed += 1;
-      }
-
-      progress.done += 1;
-      setBatchProgress({ ...progress });
-      if (!cancelBatchRef.current && progress.done < progress.total) {
-        await new Promise((r) => setTimeout(r, 250));
-      }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Bulk verification failed.');
+      setBatchProgress({
+        done: data.processed ?? targets.length,
+        total: data.processed ?? targets.length,
+        autoVerified: data.verified ?? 0,
+        localityVerified: data.localityVerified ?? 0,
+        approximate: data.approximate ?? 0,
+        needsReview: data.needsReview ?? 0,
+        failed: data.failed ?? 0,
+        currentName: 'Done',
+      });
+      await refreshWorkspace(activeCompanyId);
+      const isPartial = Boolean(data.partialFailure) || (data.failed ?? 0) > 0 || (data.needsReview ?? 0) > 0;
+      showToast(
+        `Verification complete (${data.processed ?? targets.length}): ${data.verified ?? 0} exact, ${data.localityVerified ?? 0} locality, ${data.approximate ?? 0} approximate, ${data.needsReview ?? 0} needs review, ${data.failed ?? 0} failed.`,
+        isPartial ? 'info' : 'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Bulk verification failed.', 'error');
+      setBatchProgress(null);
+    } finally {
+      setBatchRunning(false);
     }
-
-    setBatchRunning(false);
-    await refreshWorkspace(activeCompanyId);
-    showToast(
-      `Verification complete (${progress.done}/${progress.total}): ${progress.autoVerified} auto-verified, ${progress.approximate} approximate, ${progress.needsReview} needs review, ${progress.failed} failed.`
-    );
   };
 
   const confirmDelete = async () => {
@@ -1041,7 +1035,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
             </div>
             <div className="flex items-center gap-3">
               <span className="font-mono text-[11px] text-slate-700">
-                Auto: {batchProgress.autoVerified} · Approx: {batchProgress.approximate} · Review: {batchProgress.needsReview} · Failed: {batchProgress.failed}
+                Exact: {batchProgress.autoVerified} · Locality: {batchProgress.localityVerified} · Approx: {batchProgress.approximate} · Review: {batchProgress.needsReview} · Failed: {batchProgress.failed}
               </span>
               {batchRunning ? (
                 <button
@@ -1068,6 +1062,63 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
               style={{ width: `${batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {/* Duplicate Employee Detection Banner (read-only until user confirms delete) */}
+      {listTab === 'active' && duplicateGroups.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-amber-950">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                {duplicateGroups.length} possible duplicate employee group{duplicateGroups.length === 1 ? '' : 's'} detected ({duplicateGroups.reduce((s, g) => s + g.members.length - 1, 0)} extra record{duplicateGroups.reduce((s, g) => s + g.members.length - 1, 0) === 1 ? '' : 's'}). No records are deleted automatically.
+              </span>
+            </div>
+            <button
+              onClick={() => setShowDuplicates((prev) => !prev)}
+              className="rounded-md border border-amber-300 bg-white px-3 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+            >
+              {showDuplicates ? 'Hide Duplicates' : 'Review Duplicates'}
+            </button>
+          </div>
+          {showDuplicates && (
+            <div className="mt-3 space-y-2.5 max-h-[280px] overflow-y-auto">
+              {duplicateGroups.map((grp, gIdx) => (
+                <div key={`${grp.label}-${gIdx}`} className="rounded-lg border border-amber-200 bg-white p-3">
+                  <div className="font-semibold text-[#0B1F3A] mb-1.5">
+                    {grp.label} <span className="font-normal text-amber-700">· {grp.reason} ({grp.members.length} records)</span>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {grp.members.map((m) => {
+                      const st = resolveEmployeeVerificationStatus(m);
+                      return (
+                        <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-medium text-slate-800">{m.name}</span>
+                            <span className="ml-2 font-mono text-[10px] text-slate-400">{m.employeeCode}</span>
+                            <span className="ml-2 text-[11px] text-slate-600">{m.address?.addressLine || m.locality || '-'}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${VERIFICATION_STATUS_STYLES[st]}`}>
+                              {VERIFICATION_STATUS_LABELS[st]}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">{formatCoords(m.lat, m.lng)}</span>
+                            <button
+                              onClick={() => setDeleteTarget(m)}
+                              className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" /> Delete Duplicate
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1146,7 +1197,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                 className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
               >
                 <option value="all">All Verification</option>
-                {(['auto_verified', 'manually_verified', 'approximate', 'needs_review', 'failed'] as EmployeeVerificationStatus[]).map((st) => (
+                {(['auto_verified', 'locality_verified', 'manually_verified', 'approximate', 'needs_review', 'failed'] as EmployeeVerificationStatus[]).map((st) => (
                   <option key={st} value={st}>{VERIFICATION_STATUS_LABELS[st]}</option>
                 ))}
               </select>

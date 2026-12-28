@@ -62,6 +62,7 @@ export interface Company {
 export type LocationVerificationStatus = 'verified' | 'needs_review' | 'failed';
 export type EmployeeVerificationStatus =
   | 'auto_verified'
+  | 'locality_verified'
   | 'manually_verified'
   | 'approximate'
   | 'needs_review'
@@ -127,6 +128,10 @@ export interface Employee {
   verificationProvider?: string;
   verifiedDisplayName?: string;
   verifiedAt?: string;
+  officeDistanceKm?: number;
+  officeDurationMin?: number;
+  officeDistanceProvider?: string;
+  officeDistanceUpdatedAt?: string;
   preferredPickupWindow?: string;
   pickupTime?: string;
   dropTime?: string;
@@ -224,27 +229,39 @@ export interface RouteStop {
   employeeCode: string;
   employeeName: string;
   locality: string;
+  originalAddress?: string;
+  phone?: string;
+  localityGroup?: string;
+  locationSource?: 'exact_gps' | 'address_estimate' | 'manual';
   city: string;
-  lat: number;
-  lng: number;
+  lat?: number | null;
+  lng?: number | null;
   etaTime: string; // HH:mm
   etaDate: string; // YYYY-MM-DD
   legDistanceKm: number;
   legDurationMin: number;
   cumulativeRideMin: number;
+  directDistanceKm?: number;
   directDurationMin: number;
+  extraDetourKm?: number;
+  extraDetourMin?: number;
   detourRatio: number;
   pickupStatus: StopPickupStatus;
   mobileMasked?: string;
 }
 
 export type CabCategoryName = 'Sedan' | 'SUV' | 'Tempo Traveller';
+export type CabSelectionMode = '4-seater' | '6-seater' | 'auto';
 export type CabAssignmentMode = 'fleet_vehicle' | 'cab_type_only' | 'unassigned';
+export type RoutePlanningMode = 'gps' | 'address_provisional' | 'hybrid' | 'manual';
+export type RouteSequenceMethod = 'osrm_exact_tsp' | 'locality_pickup' | 'locality_drop' | 'manual';
 
 export interface CabRoute {
   id: string;
   routeLabel: string;
   routeName?: string;
+  zoneLabel?: string;
+  routingMode?: RoutePlanningMode;
   color: string;
   vehicleId: string;
   vehicleNumber: string;
@@ -270,7 +287,10 @@ export interface CabRoute {
   utilizationPercent: number;
   tripStatus: 'scheduled' | 'in_progress' | 'completed';
   geometry: [number, number][]; // [lat, lng] road coordinates
-  geometrySource: 'osrm' | 'google_routes' | 'straight_fallback';
+  geometrySource: 'osrm' | 'google_routes' | 'straight_fallback' | 'address_estimate';
+  optimizedStopIds?: string[];
+  isManualOrder?: boolean;
+  sequenceMethod?: RouteSequenceMethod;
 }
 
 export interface UnassignedEmployee {
@@ -278,6 +298,7 @@ export interface UnassignedEmployee {
   employeeCode: string;
   employeeName: string;
   city: string;
+  originalAddress?: string;
   reasonCode:
     | 'invalid_coordinates'
     | 'exceeds_max_ride_duration'
@@ -290,6 +311,8 @@ export interface UnassignedEmployee {
     | 'outside_service_area'
     | 'search_failed'
     | 'missing_coordinates'
+    | 'missing_address'
+    | 'shift_mismatch'
     | 'approximate_excluded'
     | 'needs_review';
   reasonMessage: string;
@@ -327,6 +350,9 @@ export interface RosterAlternative {
 
 export interface Roster {
   id: string;
+  rosterNumber?: string;
+  routingMode?: RoutePlanningMode;
+  cabSelectionMode?: CabSelectionMode;
   companyId: string;
   officeId: string;
   officeName: string;
@@ -350,6 +376,7 @@ export interface Roster {
   updatedAt: string;
   approvedBy?: string;
   lockedAt?: string;
+  versionNumber?: number;
   isDemoData?: boolean;
 }
 

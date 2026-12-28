@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { apiFetch } from '../../lib/apiClient.ts';
+import { getKolkataTodayDate } from '../../lib/optimizer.ts';
 import { verificationToLegacyGeocodeStatus } from '../../lib/locationStatus.ts';
 import {
   AlertTriangle,
@@ -146,7 +147,7 @@ export const SmartUploadView: React.FC = () => {
   // Optimization config state
   const [selectedOfficeId, setSelectedOfficeId] = useState(offices[0]?.id || '');
   const [selectedShiftId, setSelectedShiftId] = useState(shifts[0]?.id || '');
-  const [rosterDate, setRosterDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rosterDate, setRosterDate] = useState(() => getKolkataTodayDate());
   const [tripType, setTripType] = useState<'pickup' | 'drop'>('pickup');
   const [maxRideDurationMin, setMaxRideDurationMin] = useState(
     activeCompany?.settings?.maxRideDurationMin ?? 60

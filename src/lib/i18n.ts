@@ -44,10 +44,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationMap> = {
 };
 
 export function formatTime12Hour(hhmm: string): string {
-  const [hStr, mStr] = hhmm.split(':');
-  const h = Number(hStr);
-  const m = Number(mStr);
-  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
+  const clean = (hhmm || '').trim();
+  const [hStr, mStr] = clean.split(':');
+  const hRaw = Number(hStr);
+  const mRaw = Number(mStr);
+  if (!clean.includes(':') || Number.isNaN(hRaw) || Number.isNaN(mRaw)) return hhmm;
+  const h = ((Math.floor(hRaw) % 24) + 24) % 24;
+  const m = Math.max(0, Math.min(59, Math.floor(mRaw)));
   const period = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${String(m).padStart(2, '0')} ${period}`;

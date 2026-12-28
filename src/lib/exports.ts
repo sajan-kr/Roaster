@@ -2,6 +2,8 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { EmployeeFull, Roster, Vehicle } from './types.ts';
+import { formatTime12Hour } from './i18n.ts';
+import { resolveEmployeeVerificationStatus, VERIFICATION_STATUS_LABELS } from './locationStatus.ts';
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -108,31 +110,79 @@ export function downloadSampleEmployeeTemplate() {
   exportRowsToExcel('smartcab_employee_template.xlsx', 'Employees', sampleRows);
 }
 
+export function getRouteModeLabel(mode?: string): string {
+  if (mode === 'gps') return 'GPS-based route';
+  if (mode === 'address_provisional') return 'Address-based provisional route';
+  if (mode === 'hybrid') return 'Hybrid (GPS + Address-based)';
+  if (mode === 'manual') return 'Manually adjusted route';
+  return 'Address-based provisional route';
+}
+
+export function getSequenceMethodLabel(method?: string): string {
+  if (method === 'osrm_exact_tsp') return 'OSRM Exact Asymmetric TSP';
+  if (method === 'locality_pickup') return 'Address-based Pickup (Inward)';
+  if (method === 'locality_drop') return 'Address-based Drop (Independent Outward)';
+  if (method === 'manual') return 'Manual Admin Order';
+  return 'Address-based Provisional';
+}
+
+export function getCabSeatBadge(capacity?: number): string {
+  if (!capacity) return 'Pending';
+  return capacity <= 4 ? '4-Seater' : capacity <= 6 ? '6-Seater' : `${capacity}-Seater`;
+}
+
 export function buildRosterExportRows(roster: Roster) {
   const rows: Record<string, string | number>[] = [];
   for (const r of roster.routes) {
-    for (const s of r.stops) {
+    const isProv = r.routingMode === 'address_provisional' || r.geometrySource === 'address_estimate';
+    const sortedStops = [...r.stops].sort((a, b) => a.sequence - b.sequence);
+    const startingPoint =
+      roster.tripType === 'drop'
+        ? r.officeName
+        : sortedStops[0]?.originalAddress || sortedStops[0]?.locality || 'Stop 1';
+    const finalDestination =
+      roster.tripType === 'pickup'
+        ? r.officeName
+        : sortedStops[sortedStops.length - 1]?.originalAddress || sortedStops[sortedStops.length - 1]?.locality || 'Last Stop';
+    const cabType = getCabSeatBadge(r.capacity);
+    for (const s of sortedStops) {
+      const stopIsEstimate = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
       rows.push({
+        RosterNumber: roster.rosterNumber || `v${roster.versionNumber || 1}`,
+        RosterVersion: `v${roster.versionNumber || 1}`,
         RosterDate: roster.rosterDate,
+        RosterStatus: roster.status,
         Shift: roster.shiftName,
         TripType: roster.tripType,
-        CabLabel: r.routeLabel,
-        Vehicle: r.vehicleNumber,
-        VehicleType: r.vehicleType,
-        Driver: r.driverName,
-        DriverPhone: r.driverPhone,
+        RouteStatus: getRouteModeLabel(r.routingMode),
+        SequenceMethod: getSequenceMethodLabel(r.sequenceMethod),
+        CabLabel: r.routeName || r.routeLabel,
+        CabType: cabType,
+        Vehicle: r.vehicleNumber || 'Pending Assignment',
+        VehicleType: r.vehicleType || r.recommendedCabType || cabType,
+        Capacity: `${sortedStops.length}/${r.capacity}`,
+        StartingPoint: startingPoint,
+        FinalDestination: finalDestination,
+        Driver: r.driverName || 'Pending Assignment',
+        DriverPhone: r.driverPhone || '',
         StopSeq: s.sequence,
         EmployeeCode: s.employeeCode,
         EmployeeName: s.employeeName,
+        EmployeePhone: s.phone || s.mobileMasked || '',
+        OriginalAddress: s.originalAddress || `${s.locality}, ${s.city}`,
         Locality: s.locality,
         City: s.city,
+        LocationBasis: stopIsEstimate ? 'Address-based estimate' : 'Exact GPS',
         ETADate: s.etaDate,
-        ETATime: s.etaTime,
-        RideMin: s.cumulativeRideMin,
-        DirectMin: s.directDurationMin,
-        DetourRatio: s.detourRatio,
+        ETATime: stopIsEstimate ? 'Window Estimate' : `${formatTime12Hour(s.etaTime)} (${s.etaTime})`,
+        HomeToOfficeKm: stopIsEstimate ? 'Address-based estimate' : (s.directDistanceKm ?? ''),
+        DirectMin: stopIsEstimate ? 'Estimate' : s.directDurationMin,
+        RideMin: isProv ? 'Estimate' : s.cumulativeRideMin,
+        ExtraDetourKm: s.extraDetourKm ?? '',
+        ExtraDetourMin: s.extraDetourMin ?? '',
+        DetourRatio: isProv ? '' : s.detourRatio,
         Status: s.pickupStatus,
-        OfficeArrival: `${r.officeArrivalDate} ${r.officeArrivalTime}`,
+        OfficeArrival: `${r.officeArrivalDate} ${formatTime12Hour(r.officeArrivalTime)}`,
       });
     }
   }
@@ -159,31 +209,125 @@ export function buildVehicleUtilizationRows(rosters: Roster[], vehicles: Vehicle
   });
 }
 
+export function buildAllocationReportRows(roster: Roster, employees: EmployeeFull[]) {
+  const stopMap = new Map<
+    string,
+    {
+      routeName: string;
+      routeMode: string;
+      seq: number;
+      originalAddress: string;
+      phone: string;
+      isEst: boolean;
+      directKm?: number;
+      directMin: number;
+      detourKm?: number;
+      detourMin?: number;
+      eta: string;
+    }
+  >();
+  for (const rt of roster.routes) {
+    for (const s of rt.stops) {
+      const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
+      stopMap.set(s.employeeId, {
+        routeName: rt.routeName || rt.routeLabel,
+        routeMode: getRouteModeLabel(rt.routingMode),
+        seq: s.sequence,
+        originalAddress: s.originalAddress || `${s.locality}, ${s.city}`,
+        phone: s.phone || s.mobileMasked || '',
+        isEst,
+        directKm: s.directDistanceKm,
+        directMin: s.directDurationMin,
+        detourKm: s.extraDetourKm,
+        detourMin: s.extraDetourMin,
+        eta: isEst ? `${formatTime12Hour(s.etaTime)} (est.)` : `${s.etaDate} ${formatTime12Hour(s.etaTime)}`,
+      });
+    }
+  }
+  const unassignedMap = new Map(roster.unassigned.map((u) => [u.employeeId, u.reasonMessage]));
+
+  return employees
+    .filter((e) => e.status === 'active')
+    .map((e) => {
+      const assigned = stopMap.get(e.id);
+      const unassignedReason = unassignedMap.get(e.id);
+      const isEst = assigned ? assigned.isEst : true;
+      const homeDist = assigned?.isEst ? 'Address-based estimate' : (assigned?.directKm ?? e.officeDistanceKm ?? 'Address-based estimate');
+      const directTime = assigned?.isEst ? 'Estimate' : (assigned?.directMin || e.officeDurationMin || 'Estimate');
+      return {
+        RosterNumber: roster.rosterNumber || `v${roster.versionNumber || 1}`,
+        EmployeeName: e.name,
+        EmployeeCode: e.employeeCode.startsWith('AUTO-') ? 'Not Assigned' : e.employeeCode,
+        Phone: assigned?.phone || e.address?.mobile || '',
+        OriginalAddress: assigned?.originalAddress || `${e.address?.addressLine || e.locality || ''}${e.city ? `, ${e.city}` : ''}`.replace(/^,\s*/, ''),
+        HomeToOfficeRoadKm: homeDist,
+        DirectTravelMin: directTime,
+        AssignedRoute: assigned?.routeName || 'Unassigned',
+        RouteMode: assigned?.routeMode || '-',
+        PickupOrder: assigned ? assigned.seq : '-',
+        ExtraDetourKm: isEst ? '-' : (assigned?.detourKm ?? '-'),
+        ExtraDetourMin: isEst ? '-' : (assigned?.detourMin ?? '-'),
+        ETA: assigned?.eta || '-',
+        Status: assigned ? 'Assigned to Route' : (unassignedReason || 'Not Included in Roster'),
+      };
+    });
+}
+
 export function buildEmployeeReportRows(employees: EmployeeFull[], rosters: Roster[]) {
-  const stopMap = new Map<string, { cab: string; eta: string; vehicle: string; driver: string }>();
+  const stopMap = new Map<
+    string,
+    {
+      rosterNumber: string;
+      cab: string;
+      routeMode: string;
+      eta: string;
+      vehicle: string;
+      driver: string;
+      isEst: boolean;
+      directKm?: number;
+      directMin?: number;
+      detourKm?: number;
+    }
+  >();
   for (const r of rosters) {
     for (const rt of r.routes) {
       for (const s of rt.stops) {
+        const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
         stopMap.set(s.employeeId, {
-          cab: rt.routeLabel,
-          eta: `${s.etaDate} ${s.etaTime}`,
-          vehicle: rt.vehicleNumber,
-          driver: rt.driverName,
+          rosterNumber: r.rosterNumber || `v${r.versionNumber || 1}`,
+          cab: rt.routeName || rt.routeLabel,
+          routeMode: getRouteModeLabel(rt.routingMode),
+          eta: isEst ? `${formatTime12Hour(s.etaTime)} (est.)` : `${s.etaDate} ${formatTime12Hour(s.etaTime)}`,
+          vehicle: rt.vehicleNumber || 'Pending Assignment',
+          driver: rt.driverName || 'Pending Assignment',
+          isEst,
+          directKm: s.directDistanceKm,
+          directMin: s.directDurationMin,
+          detourKm: s.extraDetourKm,
         });
       }
     }
   }
   return employees.map((e) => {
     const assigned = stopMap.get(e.id);
+    const vStatus = resolveEmployeeVerificationStatus(e);
     return {
-      EmployeeCode: e.employeeCode,
+      EmployeeCode: e.employeeCode.startsWith('AUTO-') ? 'Not Assigned' : e.employeeCode,
       Name: e.name,
+      Phone: e.address?.mobile || '',
+      OriginalAddress: e.address?.addressLine || `${e.locality || ''}${e.city ? `, ${e.city}` : ''}`.replace(/^,\s*/, ''),
       City: e.city,
       Locality: e.locality || '',
       ServiceType: e.serviceType,
-      GeocodeStatus: e.geocodeStatus,
+      GeocodeStatus: VERIFICATION_STATUS_LABELS[vStatus],
+      LocationStatus: VERIFICATION_STATUS_LABELS[vStatus],
+      HomeToOfficeRoadKm: assigned?.isEst ? 'Address-based estimate' : (assigned?.directKm ?? e.officeDistanceKm ?? 'Address-based estimate'),
+      DirectTravelMin: assigned?.isEst ? 'Estimate' : (assigned?.directMin || e.officeDurationMin || 'Estimate'),
+      ExtraDetourKm: assigned?.isEst ? '' : (assigned?.detourKm ?? ''),
       Status: e.status,
+      RosterNumber: assigned?.rosterNumber || '-',
       AssignedCab: assigned?.cab || 'Unassigned',
+      RouteMode: assigned?.routeMode || '-',
       Vehicle: assigned?.vehicle || '-',
       Driver: assigned?.driver || '-',
       PickupETA: assigned?.eta || '-',
@@ -194,24 +338,44 @@ export function buildEmployeeReportRows(employees: EmployeeFull[], rosters: Rost
 export function buildDriverRouteSheetRows(roster: Roster, companyName: string) {
   const rows: Record<string, string | number>[] = [];
   for (const r of roster.routes) {
-    for (const s of r.stops) {
+    const sortedStops = [...r.stops].sort((a, b) => a.sequence - b.sequence);
+    const startingPoint =
+      roster.tripType === 'drop'
+        ? r.officeName
+        : sortedStops[0]?.originalAddress || sortedStops[0]?.locality || 'Stop 1';
+    const finalDestination =
+      roster.tripType === 'pickup'
+        ? r.officeName
+        : sortedStops[sortedStops.length - 1]?.originalAddress || sortedStops[sortedStops.length - 1]?.locality || 'Last Stop';
+    const cabType = getCabSeatBadge(r.capacity);
+    for (const s of sortedStops) {
+      const stopIsEstimate = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
       rows.push({
         Company: companyName,
+        RosterNumber: roster.rosterNumber || `v${roster.versionNumber || 1}`,
         RosterDate: roster.rosterDate,
         Shift: roster.shiftName,
         TripType: roster.tripType.toUpperCase(),
+        RoutePlanningStatus: getRouteModeLabel(r.routingMode),
+        SequenceMethod: getSequenceMethodLabel(r.sequenceMethod),
         CabNumber: r.routeLabel,
-        VehicleNumber: r.vehicleNumber,
-        DriverName: r.driverName,
-        DriverPhone: r.driverPhone,
+        CabType: cabType,
+        VehicleType: r.vehicleType || r.recommendedCabType || cabType,
+        VehicleNumber: r.vehicleNumber || 'Pending Assignment',
+        DriverName: r.driverName || 'Pending Assignment',
+        DriverPhone: r.driverPhone || '',
+        StartingPoint: startingPoint,
+        FinalDestination: finalDestination,
         StopSequence: s.sequence,
         EmployeeName: s.employeeName,
         EmployeeCode: s.employeeCode,
-        PickupAddress: `${s.locality}, ${s.city}`,
+        EmployeePhone: s.phone || s.mobileMasked || '',
+        StopAddress: s.originalAddress || `${s.locality}, ${s.city}`,
+        PickupAddress: s.originalAddress || `${s.locality}, ${s.city}`,
         PickupDate: s.etaDate,
-        PickupTime: s.etaTime,
+        PickupTime: stopIsEstimate ? `${formatTime12Hour(s.etaTime)} (est.)` : formatTime12Hour(s.etaTime),
         OfficeDestination: r.officeName,
-        OfficeETA: `${r.officeArrivalDate} ${r.officeArrivalTime}`,
+        OfficeETA: `${r.officeArrivalDate} ${formatTime12Hour(r.officeArrivalTime)}`,
       });
     }
   }
@@ -223,60 +387,98 @@ export function exportCabWiseRosterPdf(roster: Roster, companyName: string) {
   const pageWidth = doc.internal.pageSize.getWidth();
 
   doc.setFillColor(11, 31, 58);
-  doc.rect(0, 0, pageWidth, 24, 'F');
+  doc.rect(0, 0, pageWidth, 25, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(14);
-  doc.text(`${companyName} — Cab-wise Roster`, 14, 12);
-  doc.setFontSize(9);
+  doc.setFontSize(13);
+  doc.text(`${companyName} — Cab-wise Roster (${roster.rosterNumber || `v${roster.versionNumber || 1}`})`, 14, 10.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(245, 197, 24);
   doc.text(
-    `Date: ${roster.rosterDate}  |  Shift: ${roster.shiftName}  |  Trip: ${roster.tripType.toUpperCase()}  |  Office: ${roster.officeName}`,
+    `${roster.status.toUpperCase()} | Date: ${roster.rosterDate} | Shift: ${roster.shiftName} | Trip: ${roster.tripType.toUpperCase()} | Mode: ${(roster.cabSelectionMode || 'auto').toUpperCase()} | ${getRouteModeLabel(roster.routingMode)}`,
     14,
-    19
+    16.5
   );
+  doc.setFontSize(7.5);
+  doc.setTextColor(226, 232, 240);
+  doc.text(`Office: ${roster.officeName}`, 14, 21.5);
 
   let y = 32;
   roster.routes.forEach((rt, idx) => {
-    if (y > 240 && idx > 0) {
+    if (y > 232 && idx > 0) {
       doc.addPage();
       y = 18;
     }
+    const sortedStops = [...rt.stops].sort((a, b) => a.sequence - b.sequence);
+    const isProv = rt.routingMode === 'address_provisional' || rt.geometrySource === 'address_estimate';
+    const cabType = getCabSeatBadge(rt.capacity);
+    const endpointLine =
+      roster.tripType === 'pickup'
+        ? `Final destination: ${rt.officeName}`
+        : `Starting point: ${rt.officeName}`;
     doc.setTextColor(11, 31, 58);
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.text(
-      `${rt.routeLabel}  |  ${rt.vehicleNumber} (${rt.vehicleType})  |  Driver: ${rt.driverName} (${rt.driverPhone})`,
+      `${rt.routeName || rt.routeLabel} | ${cabType} (${sortedStops.length}/${rt.capacity}) | ${rt.vehicleNumber || 'Pending'}`,
       14,
       y
     );
-    doc.setFontSize(8);
+    doc.setFontSize(7.3);
     doc.setTextColor(71, 85, 105);
     doc.text(
-      `Distance: ${rt.totalDistanceKm} km  |  Duration: ${rt.totalDurationMin} min  |  ${rt.tripType === 'pickup' ? 'Office Arrival' : 'Departure'}: ${rt.officeArrivalDate} ${rt.officeArrivalTime}`,
+      `Driver: ${rt.driverName || 'Pending'}${rt.driverPhone ? ` (${rt.driverPhone})` : ''} | ${getSequenceMethodLabel(rt.sequenceMethod)} | ${
+        isProv || rt.totalDistanceKm <= 0
+          ? 'Distance: Address-based estimate'
+          : `Distance: ${rt.totalDistanceKm} km · ${rt.totalDurationMin} min`
+      }`,
       14,
-      y + 5
+      y + 4.2
     );
+    doc.text(endpointLine, 14, y + 8.0);
 
     autoTable(doc, {
-      startY: y + 8,
-      head: [['Stop', 'Employee', 'Code', 'Address', 'ETA']],
-      body: rt.stops.map((s) => [
-        `#${s.sequence}`,
-        s.employeeName,
-        s.employeeCode,
-        `${s.locality}, ${s.city}`,
-        `${s.etaTime} (${s.etaDate})`,
-      ]),
-      styles: { fontSize: 8, cellPadding: 2.2 },
+      startY: y + 10.5,
+      head: [['Stop', 'Employee', 'Phone', 'Original Address', 'Location Basis', 'Status']],
+      body: sortedStops.map((s) => {
+        const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
+        return [
+          `#${s.sequence}`,
+          s.employeeName,
+          s.phone || s.mobileMasked || '-',
+          s.originalAddress || `${s.locality}, ${s.city}`,
+          isEst ? 'Address-based est.' : (s.directDistanceKm !== undefined ? `GPS (${s.directDistanceKm} km)` : 'GPS'),
+          s.pickupStatus || 'pending',
+        ];
+      }),
+      styles: { fontSize: 7.5, cellPadding: 2 },
       headStyles: { fillColor: [29, 78, 216], textColor: [255, 255, 255] },
       alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: { 3: { cellWidth: 72 } },
       margin: { left: 14, right: 14 },
     });
 
-    const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
-    y = lastY + 10;
+    const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 32;
+    y = lastY + 9;
   });
 
-  doc.save(`smartcab_cabwise_roster_${roster.rosterDate}.pdf`);
+  if (roster.unassigned.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 18;
+    }
+    doc.setTextColor(180, 83, 9);
+    doc.setFontSize(9.5);
+    doc.text(`Unassigned Employees (${roster.unassigned.length})`, 14, y);
+    autoTable(doc, {
+      startY: y + 4,
+      head: [['Employee', 'City', 'Original Address', 'Reason']],
+      body: roster.unassigned.map((u) => [u.employeeName, u.city, u.originalAddress || '-', u.reasonMessage]),
+      styles: { fontSize: 7.5, cellPadding: 2 },
+      headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255] },
+      margin: { left: 14, right: 14 },
+    });
+  }
+
+  doc.save(`smartcab_cabwise_roster_${roster.rosterNumber || `v${roster.versionNumber || 1}`}_${roster.rosterDate}.pdf`);
 }
 
 export function exportDriverRouteSheetPdf(roster: Roster, companyName: string) {

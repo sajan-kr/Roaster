@@ -140,7 +140,8 @@ function citiesEquivalent(a: string, b: string): boolean {
   if (!na || !nb) return false;
   if (na === nb || na.includes(nb) || nb.includes(na)) return true;
   const aliasGroups = [
-    ['mohali', 'sas nagar', 's a s nagar', 'sahibzada ajit singh nagar', 'ajitsingh nagar'],
+    ['mohali', 'sas nagar', 's a s nagar', 'sahibzada ajit singh nagar', 'ajitsingh nagar', 'sohana', 'kumbra', 'balongi', 'landran', 'lakhnaur'],
+    ['zirakpur', 'dhakoli', 'dhakouli', 'peer muchalla', 'peermuchalla', 'bhabat', 'baltana'],
     ['gurugram', 'gurgaon'],
     ['bengaluru', 'bangalore'],
     ['mumbai', 'bombay'],
@@ -153,6 +154,96 @@ function citiesEquivalent(a: string, b: string): boolean {
   ];
   return aliasGroups.some((grp) => grp.some((g) => na.includes(g)) && grp.some((g) => nb.includes(g)));
 }
+
+// Narrow Greater Mohali / Kharar border-ward cross-tag tolerance (OSM tags Sectors 113–127,
+// Sunny Enclave, JTPL City, Balongi, etc. inconsistently as Mohali vs Kharar).
+// Strictly NEVER merges Zirakpur, Chandigarh, or Panchkula with Mohali!
+function isKhararMohaliBorderMatch(expectedCity: string, candidateCity: string, hay: string): boolean {
+  const e = norm(expectedCity);
+  const c = norm(candidateCity);
+  const isKM =
+    (e.includes('kharar') && (c.includes('mohali') || c.includes('sahibzada') || c.includes('sas nagar'))) ||
+    ((e.includes('mohali') || e.includes('sahibzada') || e.includes('sas nagar')) && c.includes('kharar'));
+  if (!isKM) return false;
+  const borderRe =
+    /\b(?:sector\s*1(?:1[3-9]|2[0-7])[a-z]?|sunny\s*enclave|mundi\s*kharar|jtpl|shivalik\s*city|khanpur|darpan\s*city|balongi|bad(?:h)?majra|barmajra|landran)\b/i;
+  return borderRe.test(hay);
+}
+
+// Real Punjab revenue-estate / Tehsil hierarchy check for Greater Mohali & Kharar.
+// OpenStreetMap frequently tags residential sectors inside `village` (e.g. Santemarja, Rurka,
+// Bhago Majra, Kailon) while recording the real administrative municipality in `county` (`Kharar Tahsil`,
+// `S.A.S. Nagar (Mohali) Tahsil`). We allow this ONLY when:
+//   1. Tehsil matches the expected city,
+//   2. District is Sahibzada Ajit Singh Nagar (inside Punjab),
+//   3. Distance from office <= 25 km, AND
+//   4. The candidate explicitly matches a real sector or Tricity sub-locality/corridor.
+// Strictly NEVER merges Banur, Lalru, Rupnagar, Zirakpur with Mohali, or Chandigarh with Mohali!
+function isAdministrativeTahsilMatch(
+  expectedCity: string,
+  candidateCity: string,
+  candidateDistrict: string,
+  candidateCounty: string,
+  candidateDisplay: string,
+  distanceFromOfficeKm?: number
+): boolean {
+  if (distanceFromOfficeKm !== undefined && distanceFromOfficeKm > 25) return false;
+  const e = norm(expectedCity);
+  const c = norm(candidateCity);
+  const county = norm(candidateCounty);
+  const dist = norm(candidateDistrict);
+  const hay = norm(`${candidateDisplay} ${candidateDistrict} ${candidateCounty}`);
+
+  // Explicitly block distinct neighboring towns/cities
+  if (/\b(?:banur|lalru|rupnagar|ropar|chamkaur|firozpur|patiala|ambala|rajpura|nabha|baddi|solan|shimla|kalka|pinjore)\b/i.test(`${c} ${county}`)) {
+    return false;
+  }
+
+  const inSasNagar =
+    hay.includes('sahibzada ajit singh nagar') ||
+    hay.includes('sas nagar') ||
+    hay.includes('mohali');
+
+  if (!inSasNagar) return false;
+
+  const hasSectorOrCorridor =
+    /\b(?:sector\s*\d{1,3}[a-z]?|phase\s*\d{1,2}|kharar landran|airport road|aerocity|it city|tdi city|wave estate|sunny enclave|shivalik|jtpl|balongi|landran|sohana|kumbra|lakhnaur|mundi kharar|darpan city|khanpur)\b/i.test(hay);
+
+  if (!hasSectorOrCorridor) return false;
+
+  if (e.includes('kharar')) {
+    return county.includes('kharar') || (dist.includes('kharar') && !c.includes('banur') && !c.includes('zirakpur'));
+  }
+  if (e.includes('mohali') || e.includes('sas nagar') || e.includes('sahibzada')) {
+    return (
+      (county.includes('mohali') || county.includes('s a s nagar') || county.includes('sas nagar')) &&
+      !c.includes('zirakpur') &&
+      !c.includes('banur') &&
+      !c.includes('chandigarh') &&
+      !c.includes('panchkula')
+    );
+  }
+  if (e.includes('zirakpur') || e.includes('dhakoli') || e.includes('dhakouli')) {
+    const isDeraBassi = county.includes('dera bassi') || county.includes('derabassi');
+    return (
+      isDeraBassi &&
+      /\b(?:zirakpur|dhakou?li|peer\s*muchalla|peermuchalla|bhabat|baltana|vip\s*road|gazipur)\b/i.test(hay) &&
+      !c.includes('banur') &&
+      !c.includes('lalru')
+    );
+  }
+  return false;
+}
+
+const UNRELATED_POI_TYPES = new Set([
+  'school', 'hospital', 'clinic', 'doctors', 'dentist', 'pharmacy', 'college', 'university',
+  'kindergarten', 'bank', 'atm', 'place_of_worship', 'temple', 'gurudwara', 'mosque', 'church',
+  'restaurant', 'cafe', 'fast_food', 'bar', 'pub', 'hotel', 'fuel', 'gas_station', 'police',
+  'fire_station', 'post_office', 'supermarket', 'convenience', 'chemist', 'bakery', 'mall',
+  'cinema', 'theatre', 'stadium', 'bus_station', 'bus_stop', 'railway', 'station', 'parking',
+  'office', 'company', 'commercial', 'dispensary', 'coworking', 'marketplace', 'retail',
+  'nursing_home', 'hairdresser', 'beauty', 'gym', 'fitness_centre',
+]);
 
 function sameRegion(
   office: { state: string; district: string; block: string },
@@ -177,7 +268,8 @@ function sameRegion(
 function evaluateCandidateStrictness(
   candidate: Omit<GeocodedCandidate, 'strictStatus' | 'verificationReason' | 'verificationStatus' | 'matches' | 'distanceFromOfficeKm'>,
   parsed: ParsedIndianAddress,
-  opts: VerifyAddressOptions = {}
+  opts: VerifyAddressOptions = {},
+  poiMeta?: { isPoiAmenity?: boolean; poiType?: string; poiName?: string; county?: string; isGenericCityNode?: boolean }
 ): {
   strictStatus: EmployeeVerificationStatus;
   verificationStatus: LocationVerificationStatus;
@@ -191,14 +283,47 @@ function evaluateCandidateStrictness(
   const expectedPin = normalizeIndianPin(opts.expectedPinCode || parsed.pinCode);
   const expectedLocality = opts.expectedLocality || parsed.sectorLocality || parsed.buildingName;
 
+  let distanceFromOfficeKm: number | undefined;
+  const maxDist = opts.maxDistanceFromOfficeKm ?? 80;
+  if (
+    typeof opts.referenceLat === 'number' &&
+    typeof opts.referenceLng === 'number' &&
+    Number.isFinite(opts.referenceLat) &&
+    Number.isFinite(opts.referenceLng) &&
+    !(opts.referenceLat === 0 && opts.referenceLng === 0)
+  ) {
+    distanceFromOfficeKm = Number(haversineKm(opts.referenceLat, opts.referenceLng, candidate.lat, candidate.lng).toFixed(2));
+  }
+
   const candCityHay = [candidate.city, candidate.district, candidate.displayName].join(' ');
+  const fullContextHay = [parsed.raw, candidate.buildingName, candidate.sectorLocality, candidate.displayName].join(' ');
   // When the geocoder returned a specific city/town/municipality, compare strictly against candidate.city
   // so distinct cities sharing a district (e.g. Zirakpur vs Mohali inside SAS Nagar district) NEVER match!
-  const cityMatch = !expectedCity
+  // Allow narrow border-corridor cross-tag between Kharar and Mohali OR real Tehsil revenue-village match
+  // (e.g. Santemarja in Kharar Tahsil for Sector 127, Rurka in Mohali Tahsil for Sector 66B).
+  const tahsilMatch = expectedCity
+    ? isAdministrativeTahsilMatch(
+        expectedCity,
+        candidate.city,
+        candidate.district,
+        poiMeta?.county || '',
+        candidate.displayName,
+        distanceFromOfficeKm
+      )
+    : false;
+  const rawCityMatch = !expectedCity
     ? Boolean(candidate.city)
     : candidate.city
-    ? citiesEquivalent(expectedCity, candidate.city)
-    : Boolean(candidate.district && citiesEquivalent(expectedCity, candidate.district));
+    ? citiesEquivalent(expectedCity, candidate.city) ||
+      isKhararMohaliBorderMatch(expectedCity, candidate.city, fullContextHay) ||
+      tahsilMatch
+    : Boolean(
+        candidate.district &&
+          (citiesEquivalent(expectedCity, candidate.district) ||
+            isKhararMohaliBorderMatch(expectedCity, candidate.district, fullContextHay) ||
+            tahsilMatch)
+      );
+  const cityMatch = rawCityMatch;
 
   const stateMatch = !expectedState
     ? Boolean(candidate.state)
@@ -260,28 +385,68 @@ function evaluateCandidateStrictness(
     .filter((t) => t.length >= 3 && !GENERIC_TOKENS.has(t) && !/^\d+$/.test(t));
   const uniqueDistTokens = Array.from(new Set(rawExpectedTokens));
   const matchedDistTokens = uniqueDistTokens.filter((t) => normDisplay.includes(t));
+
+  // Check if the geocoder matched a known Tricity sub-locality present in the employee's address
+  const knownSubNorm = norm(parsed.subLocality);
+  const knownSubLocalityHit = Boolean(knownSubNorm && knownSubNorm.length >= 4 && normDisplay.includes(knownSubNorm));
+
+  // Check whether the geocoder returned an unrelated POI/landmark (e.g. Kendriya Vidyalaya, Urban Dispensary, Kohli Media LLP, City Heart)
+  // Strip landmark phrases ("near ...", "behind ...", "opp ...") from the employee input before checking token overlap
+  // so "342 Near GMSS School Behlana" does NOT falsely validate "Government High School" as the employee's house!
+  const cleanedInputForPoi = norm(
+    (parsed.raw || '')
+      .replace(/\b(?:near|nearby|behind|opp\.?|opposite|next\s+to)\s+[^,]+/gi, '')
+  );
+  const poiNameNorm = norm(poiMeta?.poiName || candidate.buildingName);
+  const poiDisplayFirst = norm((candidate.displayName || '').split(',')[0] || '');
+  const poiCheckRe = /\b(?:school|high\s+school|hospital|dispensary|clinic|nursing\s+home|college|university|vidyalaya|gurudwara|temple|mandir|masjid|church|bank|atm|llp|pvt|ltd|technologies|solutions|media|hotel|restaurant|cafe|mart|store|pharmacy|chemist|petrol|fuel|city\s+heart|marketplace|salon|gym)\b/i;
+  const looksLikeNamedPoi = Boolean(
+    poiMeta?.isPoiAmenity || poiCheckRe.test(poiNameNorm) || poiCheckRe.test(poiDisplayFirst)
+  );
+  const poiDistinctTokens = (poiNameNorm || poiDisplayFirst)
+    .split(' ')
+    .filter((t) => t.length >= 4 && !GENERIC_TOKENS.has(t) && !['mundi', 'bhabat', 'dhakoli', 'balongi', 'sohana', 'aerocity', 'sunny', 'jtpl', 'wave', 'kharar', 'behlana', 'burail'].includes(t));
+  const isUnrelatedPoi = Boolean(
+    looksLikeNamedPoi &&
+      poiDistinctTokens.length > 0 &&
+      !poiDistinctTokens.some((t) => cleanedInputForPoi.includes(t))
+  );
+
+  // Detect generic building/society name mismatch inside the right sector
+  // (e.g. employee entered "# 4679, sector 70", geocoder returned "Homeland Heights, Sector 70"):
+  // we must NOT claim Exact Verified (`auto_verified`) — classify honestly as `locality_verified`!
+  const dispParts = (candidate.displayName || '').split(',').map((s) => norm(s)).filter(Boolean);
+  const firstDispPart = dispParts[0] || '';
+  const secondDispPart = dispParts[1] || '';
+  const isCommercialBuildingPrefix = /\b(?:sco|scf|dss|booth|showroom|it\s+[a-z0-9]+|first\s+floor|second\s+floor|1st\s+floor|2nd\s+floor|floor|heights|towers|plaza|complex|market|india)\b/i;
+  const returnedUnrequestedBuilding = Boolean(
+    candidate.precision === 'rooftop' &&
+      !isUnrelatedPoi &&
+      firstDispPart.length >= 4 &&
+      !/^sector\s+\d|^phase\s+\d|^house\b|^h\s*no\b|^street\b/.test(firstDispPart) &&
+      firstDispPart !== norm(candidate.city) &&
+      !cleanedInputForPoi.includes(firstDispPart) &&
+      (isCommercialBuildingPrefix.test(firstDispPart) ||
+        isCommercialBuildingPrefix.test(secondDispPart) ||
+        firstDispPart
+          .split(' ')
+          .filter((t) => t.length >= 4 && !GENERIC_TOKENS.has(t))
+          .some((t) => !cleanedInputForPoi.includes(t)))
+  );
+
+  // Also explicitly verify Mohali Phases match if an employee typed Phase 5/9/10 etc.
   const sectorMatches = !expSectorNum || (!sectorMismatch && !sectorSuffixMismatch && Boolean(exactSectorHit));
   const localityMatch =
+    !isUnrelatedPoi &&
+    !poiMeta?.isGenericCityNode &&
     !sectorMismatch &&
     !sectorSuffixMismatch &&
     !blockMismatch &&
     (uniqueDistTokens.length > 0
-      ? matchedDistTokens.length > 0 && (expSectorNum ? sectorMatches : true)
+      ? (matchedDistTokens.length > 0 || knownSubLocalityHit) && (expSectorNum ? sectorMatches : true)
       : expSectorNum
       ? sectorMatches
-      : candidate.precision !== 'city' && candidate.precision !== 'unknown');
-
-  let distanceFromOfficeKm: number | undefined;
-  const maxDist = opts.maxDistanceFromOfficeKm ?? 80;
-  if (
-    typeof opts.referenceLat === 'number' &&
-    typeof opts.referenceLng === 'number' &&
-    Number.isFinite(opts.referenceLat) &&
-    Number.isFinite(opts.referenceLng) &&
-    !(opts.referenceLat === 0 && opts.referenceLng === 0)
-  ) {
-    distanceFromOfficeKm = Number(haversineKm(opts.referenceLat, opts.referenceLng, candidate.lat, candidate.lng).toFixed(2));
-  }
+      : knownSubLocalityHit || (candidate.precision !== 'city' && candidate.precision !== 'unknown'));
 
   const matches = { cityMatch, stateMatch, pinMatch, localityMatch, withinIndia };
 
@@ -316,8 +481,8 @@ function evaluateCandidateStrictness(
     };
   }
 
-  // NEVER auto-verify city-only coordinates!
-  if (candidate.precision === 'city' || candidate.precision === 'unknown') {
+  // NEVER auto-verify city-only coordinates or generic city-name nodes!
+  if (candidate.precision === 'city' || candidate.precision === 'unknown' || poiMeta?.isGenericCityNode) {
     return {
       strictStatus: 'needs_review',
       verificationStatus: 'needs_review',
@@ -367,8 +532,38 @@ function evaluateCandidateStrictness(
     };
   }
 
-  // Strict check: if distinguishing building/society name was provided but NOT matched, do NOT auto-verify!
+  // Never auto-verify unrelated POI/amenity matches (e.g., school/clinic/dispensary/office not in address)
+  if (isUnrelatedPoi) {
+    return {
+      strictStatus: 'needs_review',
+      verificationStatus: 'needs_review',
+      verificationReason: `Matched unrelated landmark/POI ("${poiMeta?.poiName || candidate.buildingName}"${poiMeta?.poiType ? `, ${poiMeta.poiType}` : ''}) not found in address — verify or pin manually.`,
+      matches,
+      distanceFromOfficeKm,
+    };
+  }
+
+  // Exact Sector/Sub-locality match inside right city/tehsil & state when an unmapped private society name isn't in OSM:
+  // Mark honestly as Locality Verified (if exact sector/known sub-locality hit) or Approximate (never Exact Verified!)
   if (uniqueDistTokens.length > 0 && matchedDistTokens.length === 0) {
+    if (
+      (Boolean(exactSectorHit) || knownSubLocalityHit) &&
+      cityMatch &&
+      (!expectedState || stateMatch) &&
+      (!expectedPin || !candidate.pinCode || pinMatch)
+    ) {
+      const matchedLabel = exactSectorHit
+        ? `Sector ${exactSectorHit.full.toUpperCase()}`
+        : parsed.subLocality || candidate.sectorLocality || candidate.city;
+      const cityLabel = tahsilMatch && candidate.city ? `${candidate.city} (${expectedCity} area)` : (candidate.city || expectedCity);
+      return {
+        strictStatus: 'locality_verified',
+        verificationStatus: 'verified',
+        verificationReason: `Locality Verified: matched ${matchedLabel}, ${cityLabel}${candidate.pinCode ? ` (PIN ${candidate.pinCode})` : ''}. Specific society/building ("${uniqueDistTokens.slice(0, 2).join(' ')}") not mapped in OSM — confirm exact pickup gate on map if needed.`,
+        matches,
+        distanceFromOfficeKm,
+      };
+    }
     return {
       strictStatus: 'needs_review',
       verificationStatus: 'needs_review',
@@ -378,7 +573,19 @@ function evaluateCandidateStrictness(
     };
   }
 
-  // Strict Automatically Verified criteria:
+  // Exact building/rooftop/street match when the returned building name wasn't actually in the user's address
+  // (e.g. "# 4679, sector 70" matched "Homeland Heights, Sector 70"): mark honestly as Locality Verified!
+  if (returnedUnrequestedBuilding && cityMatch && (!expectedState || stateMatch) && localityMatch && (!expectedPin || !candidate.pinCode || pinMatch)) {
+    return {
+      strictStatus: 'locality_verified',
+      verificationStatus: 'verified',
+      verificationReason: `Locality Verified: matched ${exactSectorHit ? `Sector ${exactSectorHit.full.toUpperCase()}` : (candidate.sectorLocality || parsed.subLocality || candidate.city)} in ${candidate.city || expectedCity}${candidate.pinCode ? ` (PIN ${candidate.pinCode})` : ''}. Returned building "${(candidate.displayName || '').split(',')[0]}" is inside the matched sector, not confirmed as exact house.`,
+      matches,
+      distanceFromOfficeKm,
+    };
+  }
+
+  // Strict Exact Verified criteria:
   // Exact building/rooftop/street match + city match + state match + locality & sector match + verified PIN
   if (
     (candidate.precision === 'rooftop' || candidate.precision === 'street') &&
@@ -391,7 +598,7 @@ function evaluateCandidateStrictness(
     return {
       strictStatus: 'auto_verified',
       verificationStatus: 'verified',
-      verificationReason: `Matched ${candidate.precision === 'rooftop' ? 'building/pin' : 'street'} level in ${candidate.city || expectedCity}${candidate.pinCode ? ` (PIN ${candidate.pinCode} verified)` : ''}.`,
+      verificationReason: `Exact Verified: matched ${candidate.precision === 'rooftop' ? 'building/pin' : 'street'} level in ${candidate.city || expectedCity}${candidate.pinCode ? ` (PIN ${candidate.pinCode} verified)` : ''}.`,
       matches,
       distanceFromOfficeKm,
     };
@@ -400,25 +607,26 @@ function evaluateCandidateStrictness(
   // Exact building/rooftop match with verified city/state/locality even if India Post couldn't confirm a PIN
   if (candidate.precision === 'rooftop' && cityMatch && localityMatch && (!expectedPin || pinMatch)) {
     return {
-      strictStatus: 'approximate',
-      verificationStatus: 'needs_review',
+      strictStatus: 'locality_verified',
+      verificationStatus: 'verified',
       verificationReason:
         candidate.pinCodeStatus === 'verified'
-          ? 'Building matched; confirm exact pickup gate on map.'
-          : candidate.pinCodeMessage || 'Building matched, but PIN code verification is required.',
+          ? 'Locality Verified: building matched inside target sector; confirm exact pickup gate on map.'
+          : `Locality Verified: matched area inside ${candidate.city || expectedCity} (${candidate.pinCodeMessage || 'PIN code verification required'}).`,
       matches,
       distanceFromOfficeKm,
     };
   }
 
-  // Locality/sector/sub-locality level match inside expected city/state
-  if (candidate.precision === 'locality' && cityMatch && (!expectedState || stateMatch)) {
+  // Locality/sector/sub-locality level match inside expected city/tehsil & state
+  if ((candidate.precision === 'locality' || knownSubLocalityHit || Boolean(exactSectorHit)) && cityMatch && (!expectedState || stateMatch)) {
+    const cityLabel = tahsilMatch && candidate.city ? `${candidate.city} (${expectedCity} area)` : (candidate.city || expectedCity);
     return {
-      strictStatus: localityMatch ? 'approximate' : 'needs_review',
-      verificationStatus: 'needs_review',
+      strictStatus: localityMatch && (Boolean(exactSectorHit) || knownSubLocalityHit) ? 'locality_verified' : localityMatch ? 'approximate' : 'needs_review',
+      verificationStatus: localityMatch && (Boolean(exactSectorHit) || knownSubLocalityHit) ? 'verified' : 'needs_review',
       verificationReason: localityMatch
-        ? `Matched locality/sector (${candidate.sectorLocality || candidate.street || candidate.city})${candidate.pinCode ? `, PIN ${candidate.pinCode}` : ''}. Confirm exact pickup pin on map.`
-        : `Matched a different locality in ${candidate.city || expectedCity}; review pin location.`,
+        ? `${Boolean(exactSectorHit) || knownSubLocalityHit ? 'Locality Verified' : 'Approximate'}: matched ${candidate.sectorLocality || candidate.street || parsed.subLocality || cityLabel}${candidate.pinCode ? `, PIN ${candidate.pinCode}` : ''}. Confirm exact pickup pin on map if needed.`
+        : `Matched a different locality in ${cityLabel}; review pin location.`,
       matches,
       distanceFromOfficeKm,
     };
@@ -810,18 +1018,19 @@ async function nominatimThrottle() {
 
 async function queryNominatimRaw(
   query: string,
-  bias?: { lat: number; lng: number }
+  bias?: { lat: number; lng: number },
+  bounded = false
 ): Promise<any[]> {
   await nominatimThrottle();
   let viewboxParams = '';
   if (bias && Number.isFinite(bias.lat) && Number.isFinite(bias.lng) && !(bias.lat === 0 && bias.lng === 0)) {
-    const dLat = 0.45;
-    const dLng = 0.55;
+    const dLat = bounded ? 0.25 : 0.45;
+    const dLng = bounded ? 0.30 : 0.55;
     const left = (bias.lng - dLng).toFixed(4);
     const right = (bias.lng + dLng).toFixed(4);
     const top = (bias.lat + dLat).toFixed(4);
     const bottom = (bias.lat - dLat).toFixed(4);
-    viewboxParams = `&viewbox=${left},${top},${right},${bottom}&bounded=0`;
+    viewboxParams = `&viewbox=${left},${top},${right},${bottom}&bounded=${bounded ? 1 : 0}`;
   }
   const url = `${NOMINATIM_BASE}/search?q=${encodeURIComponent(query)}&format=jsonv2&addressdetails=1&limit=6&countrycodes=in&accept-language=en${viewboxParams}`;
   const data = await fetchJsonWithTimeout(
@@ -843,7 +1052,13 @@ function classifyNominatimPrecision(r: Record<string, any>): GeocodePrecision {
     ['building', 'office', 'amenity', 'shop', 'tourism', 'leisure', 'healthcare'].includes(cls) ||
     ['house', 'apartments', 'residential', 'building', 'commercial', 'retail', 'school', 'hospital', 'college'].includes(type)
   ) {
-    return type === 'residential' && !r.name && !addr.building ? 'locality' : 'rooftop';
+    if (type === 'residential' && !addr.house_number && !addr.building && cls !== 'building') {
+      const nm = String(r.name || '').trim();
+      if (!nm || /^(?:sector|sec|phase|ph|pocket|block)\s*[-–]?\s*\d+/i.test(nm)) {
+        return 'locality';
+      }
+    }
+    return 'rooftop';
   }
   if (cls === 'highway' || ['road', 'residential', 'primary', 'secondary', 'tertiary', 'unclassified', 'service'].includes(type)) {
     return 'street';
@@ -941,8 +1156,29 @@ async function mapNominatimResult(
     confidence,
     precision,
   };
-  const verdict = evaluateCandidateStrictness(base, parsed, opts);
-  return { ...base, ...verdict };
+  const cls = String(r.category || r.class || '').toLowerCase();
+  const osmType = String(r.type || '').toLowerCase();
+  const county = String(a.county || '');
+  const isGenericCityNode =
+    (cls === 'place' && ['city', 'town', 'municipality', 'administrative'].includes(osmType)) ||
+    (Boolean(buildingName) && Boolean(city) && norm(buildingName) === norm(city)) ||
+    /^mohali\s*,/i.test(String(r.display_name || '')) && !/\b(?:phase|house|plot|flat|tower|enclave|residency|estate)\b/i.test(String(r.name || ''));
+  const isPoiAmenity =
+    ['amenity', 'shop', 'tourism', 'leisure', 'healthcare'].includes(cls) ||
+    UNRELATED_POI_TYPES.has(osmType);
+  const verdict = evaluateCandidateStrictness(
+    { ...base, precision: isGenericCityNode ? 'city' : base.precision },
+    parsed,
+    opts,
+    {
+      isPoiAmenity,
+      poiType: osmType || cls,
+      poiName: buildingName,
+      county,
+      isGenericCityNode,
+    }
+  );
+  return { ...base, precision: isGenericCityNode ? 'city' : base.precision, ...verdict };
 }
 
 // --- Provider 3B: Photon OpenStreetMap API (fallback if reachable) ---
@@ -1077,7 +1313,16 @@ async function mapPhotonFeature(
     confidence,
     precision,
   };
-  const verdict = evaluateCandidateStrictness(base, parsed, opts);
+  const osmKey = String(p.osm_key || '').toLowerCase();
+  const osmVal = String(p.osm_value || '').toLowerCase();
+  const isPoiAmenity =
+    ['amenity', 'shop', 'tourism', 'leisure', 'healthcare'].includes(osmKey) ||
+    UNRELATED_POI_TYPES.has(osmVal);
+  const verdict = evaluateCandidateStrictness(base, parsed, opts, {
+    isPoiAmenity,
+    poiType: osmVal || osmKey,
+    poiName: buildingName,
+  });
   return { ...base, ...verdict };
 }
 
@@ -1107,6 +1352,7 @@ function buildSearchStrategies(rawQuery: string, parsed: ParsedIndianAddress, op
   const strategySectorPin = sectorClean && city && pin ? `${sectorClean}, ${city}, ${pin}, India` : '';
   const strategySectorCity = sectorClean && city ? `${sectorClean}, ${city}${state ? `, ${state}` : ''}, India` : '';
   const strategySectorParentCity = sectorParent && city ? `${sectorParent}, ${city}${state ? `, ${state}` : ''}, India` : '';
+  const strategySubLocalityCity = parsed.subLocality && city ? `${parsed.subLocality}, ${city}${state ? `, ${state}` : ''}, India` : '';
   const strategyLocalityCity = locality && city ? `${locality}, ${city}${state ? `, ${state}` : ''}, India` : '';
   const strategyStreetCity = parsed.street && city ? `${parsed.street}, ${city}, India` : '';
 
@@ -1117,6 +1363,7 @@ function buildSearchStrategies(rawQuery: string, parsed: ParsedIndianAddress, op
         strategyBldgCity,
         strategySectorCity,
         strategySectorParentCity,
+        strategySubLocalityCity,
         strategySectorPin,
         strategyLocalityCity,
         strategySecondSegment,
@@ -1126,27 +1373,47 @@ function buildSearchStrategies(rawQuery: string, parsed: ParsedIndianAddress, op
         .map((q) => (q || '').replace(/\s+/g, ' ').replace(/,\s*,+/g, ',').replace(/^[\s,]+|[\s,]+$/g, '').trim())
         .filter((q) => q.length >= 4)
     )
-  ).slice(0, 6);
+  ).slice(0, 8);
+}
+
+/**
+ * Guard used by bulk-verify & retry paths to ensure conflicting / wrong-city / wrong-sector /
+ * unrelated-POI / city-center-only / far-away coordinates are NEVER persisted onto employees.
+ */
+export function shouldPersistCandidateCoords(c: GeocodedCandidate): boolean {
+  if (c.strictStatus === 'failed') return false;
+  if (!c.matches.withinIndia) return false;
+  if (c.precision === 'city' || c.precision === 'unknown') return false;
+  if (c.strictStatus === 'auto_verified' || c.strictStatus === 'locality_verified' || c.strictStatus === 'approximate') {
+    return true;
+  }
+  return false;
 }
 
 function scoreCandidateRank(c: GeocodedCandidate, maxDist: number): number {
   const isSectorMismatch = /sector mismatch/i.test(c.verificationReason || '');
+  const isUnrelatedPoi = /unrelated landmark\/poi/i.test(c.verificationReason || '');
+  const isCityOnly = c.precision === 'city' || c.precision === 'unknown';
   return (
     (c.strictStatus === 'auto_verified'
-      ? 150
+      ? 200
+      : c.strictStatus === 'locality_verified'
+      ? 155
       : c.strictStatus === 'approximate'
-      ? 95
+      ? 105
       : c.strictStatus === 'needs_review'
-      ? 30
-      : -50) +
-    (c.matches.withinIndia ? 30 : -120) +
-    (c.matches.cityMatch ? 40 : -45) +
-    (c.matches.stateMatch ? 25 : -35) +
-    (c.matches.localityMatch ? 35 : -20) +
+      ? 20
+      : -80) +
+    (c.matches.withinIndia ? 30 : -150) +
+    (c.matches.cityMatch ? 45 : -55) +
+    (c.matches.stateMatch ? 25 : -45) +
+    (c.matches.localityMatch ? 40 : -25) +
     (c.matches.pinMatch ? 15 : 0) +
-    (isSectorMismatch ? -90 : 0) +
-    (c.distanceFromOfficeKm !== undefined && c.distanceFromOfficeKm > maxDist ? -80 : 0) +
-    (c.precision === 'rooftop' ? 20 : c.precision === 'street' ? 14 : c.precision === 'locality' ? 8 : 0)
+    (isSectorMismatch ? -110 : 0) +
+    (isUnrelatedPoi ? -85 : 0) +
+    (isCityOnly ? -60 : 0) +
+    (c.distanceFromOfficeKm !== undefined && c.distanceFromOfficeKm > maxDist ? -120 : 0) +
+    (c.precision === 'rooftop' ? 20 : c.precision === 'street' ? 14 : c.precision === 'locality' ? 10 : 0)
   );
 }
 
@@ -1155,7 +1422,7 @@ export async function suggestAddresses(
   opts: VerifyAddressOptions = {}
 ): Promise<{ provider: string; parsed: ParsedIndianAddress; suggestions: GeocodedCandidate[] }> {
   const parsed = parseIndianAddress(rawQuery);
-  const cacheKey = `${norm(parsed.searchQuery)}|${parsed.pinCode}|${norm(opts.expectedCity)}|${norm(opts.expectedPinCode)}`;
+  const cacheKey = `${norm(parsed.searchQuery)}|${parsed.pinCode}|${norm(opts.expectedCity)}|${norm(opts.expectedPinCode)}|${norm(opts.expectedLocality)}`;
   const cached = SUGGEST_CACHE.get(cacheKey);
   if (cached && cached.length > 0) {
     return { provider: cached[0].provider, parsed, suggestions: cached };
@@ -1195,40 +1462,46 @@ export async function suggestAddresses(
   const maxDist = opts.maxDistanceFromOfficeKm ?? 80;
 
   // 3A) OpenStreetMap Nominatim (primary free geocoder)
+  // Try bounded regional box first when office bias is known so Tricity localities
+  // (e.g. Khanpur Kharar, Krishna Enclave Kharar, Aerocity Mohali, Balongi) never jump 40–200 km away.
   const nomMapped: GeocodedCandidate[] = [];
   const seenNom = new Set<string>();
   let nominatimReachable = true;
 
-  for (const q of queriesToTry) {
+  const isStrongHit = (c: GeocodedCandidate) =>
+    (c.strictStatus === 'auto_verified' ||
+      (c.strictStatus === 'locality_verified' && c.matches.cityMatch && c.matches.localityMatch)) &&
+    (c.distanceFromOfficeKm === undefined || c.distanceFromOfficeKm <= maxDist);
+
+  const boundedPasses = bias ? [true, false] : [false];
+  for (const bounded of boundedPasses) {
     if (!nominatimReachable) break;
-    try {
-      const hits = await queryNominatimRaw(q, bias);
-      for (const h of hits) {
-        const key = `${h.osm_type || ''}:${h.osm_id || `${h.lat},${h.lon}`}`;
-        if (seenNom.has(key)) continue;
-        seenNom.add(key);
-        const mapped = await mapNominatimResult(h, parsed, opts);
-        if (mapped) nomMapped.push(mapped);
-      }
-      // Stop early once we have a high-confidence regional match (saves API quota & latency!)
-      if (
-        nomMapped.some(
-          (c) =>
-            (c.strictStatus === 'auto_verified' ||
-              (c.strictStatus === 'approximate' && c.matches.cityMatch && c.matches.localityMatch)) &&
-            (c.distanceFromOfficeKm === undefined || c.distanceFromOfficeKm <= maxDist)
-        )
-      ) {
-        break;
-      }
-      if (nomMapped.length >= 8) break;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn('Nominatim query error:', q, msg);
-      if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT/i.test(msg)) {
-        nominatimReachable = false;
+    if (!bounded && nomMapped.some((c) => isStrongHit(c) || (c.strictStatus === 'approximate' && c.matches.cityMatch))) {
+      break;
+    }
+    const queryBatch = bounded ? queriesToTry : queriesToTry.slice(0, 3);
+    for (const q of queryBatch) {
+      if (!nominatimReachable) break;
+      try {
+        const hits = await queryNominatimRaw(q, bias, bounded);
+        for (const h of hits) {
+          const key = `${h.osm_type || ''}:${h.osm_id || `${h.lat},${h.lon}`}`;
+          if (seenNom.has(key)) continue;
+          seenNom.add(key);
+          const mapped = await mapNominatimResult(h, parsed, opts);
+          if (mapped) nomMapped.push(mapped);
+        }
+        if (nomMapped.some(isStrongHit)) break;
+        if (nomMapped.length >= 28) break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('Nominatim query error:', q, msg);
+        if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT/i.test(msg)) {
+          nominatimReachable = false;
+        }
       }
     }
+    if (nomMapped.some(isStrongHit)) break;
   }
 
   if (nomMapped.length > 0) {
@@ -1403,6 +1676,8 @@ export function auditEmployeeCoordinates(
 
   for (const [, grp] of coordGroups.entries()) {
     if (grp.length < 2) continue;
+    // Normalize aggressively to recognize legitimate shared homes (e.g. roommates at same house)
+    // vs DIFFERENT addresses falsely receiving the same fallback/generic pin.
     const distinctAddresses = new Set(grp.map((g) => norm(g.addressLine)).filter(Boolean));
     if (distinctAddresses.size >= 2) {
       for (const r of grp) {
@@ -1411,7 +1686,7 @@ export function auditEmployeeCoordinates(
           id: r.id,
           severity: 'warning',
           code: 'duplicate_generic_coords',
-          message: `Identical coordinates shared by ${grp.length} employees with different addresses — likely a generic fallback pin.`,
+          message: `Different addresses (${distinctAddresses.size} unique) share identical coordinates across ${grp.length} employees — likely a reused/generic pin.`,
         });
       }
     }

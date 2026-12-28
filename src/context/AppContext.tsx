@@ -16,6 +16,7 @@ import type {
   AppNotification,
   AppView,
   AuditLog,
+  CabCategoryName,
   Company,
   Complaint,
   DocumentUploadRecord,
@@ -157,11 +158,33 @@ interface AppContextValue {
   hydratePersistedRoster: (r: Roster) => void;
   updateRosterStatus: (id: string, status: Roster['status']) => Promise<void>;
   replaceVehicleInRoster: (rosterId: string, routeId: string, newVehicleId: string) => void;
+  overrideCabTypeInRoster: (rosterId: string, routeId: string, cabLabel: CabCategoryName) => void;
   moveEmployeeBetweenCabs: (rosterId: string, employeeId: string, fromRouteId: string, toRouteId: string) => void;
   removeEmployeeFromRoute: (rosterId: string, routeId: string, employeeId: string) => void;
   addEmployeeToRoute: (rosterId: string, routeId: string, employeeId: string) => void;
   deleteRouteFromRoster: (rosterId: string, routeId: string) => void;
   reorderStopInRoute: (rosterId: string, routeId: string, employeeId: string, direction: 'up' | 'down') => void;
+  moveStopToPositionInRoute: (rosterId: string, routeId: string, draggedEmployeeId: string, targetEmployeeId: string) => void;
+  restoreOptimizedOrder: (rosterId: string, routeId: string) => void;
+  recalculateRouteSequence: (
+    rosterId: string,
+    routeId?: string,
+    force?: boolean
+  ) => Promise<{ roster: Roster; recalculatedRouteIds: string[]; skippedManualRouteIds: string[] }>;
+  changeRouteCapacity: (
+    rosterId: string,
+    routeId: string,
+    newSeats: 4 | 6,
+    autoSplit?: boolean
+  ) => Promise<{
+    requiresSplitConfirmation?: boolean;
+    message?: string;
+    currentCount?: number;
+    proposedSplitSizes?: number[];
+    roster?: Roster;
+    split?: boolean;
+  }>;
+  applyRosterSnapshot: (snapshot: Roster) => void;
   updateStopPickupStatus: (rosterId: string, routeId: string, employeeId: string, status: Roster['routes'][0]['stops'][0]['pickupStatus']) => void;
   startTrip: (rosterId: string, routeId: string) => void;
   completeTrip: (rosterId: string, routeId: string) => void;
@@ -880,6 +903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...src,
       id: newId,
       status: 'draft',
+      versionNumber: undefined,
       approvedBy: undefined,
       lockedAt: undefined,
       createdAt: now,
@@ -895,6 +919,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const replaceVehicleInRoster = (rosterId: string, routeId: string, newVehicleId: string) => {
+    if (!newVehicleId || newVehicleId.startsWith('type:')) {
+      setRosters((prev) =>
+        prev.map((r) => {
+          if (r.id !== rosterId) return r;
+          const target = r.routes.find((rt) => rt.id === routeId);
+          if (!target) return r;
+          const cabLabel: CabCategoryName =
+            newVehicleId === 'type:tempo' || target.stops.length > 6
+              ? 'Tempo Traveller'
+              : newVehicleId === 'type:suv' || target.stops.length > 4
+              ? 'SUV'
+              : (target.recommendedCabType as CabCategoryName) || 'Sedan';
+          const cabCap = cabLabel === 'Tempo Traveller' ? 12 : cabLabel === 'SUV' ? 6 : 4;
+          const updated: Roster = {
+            ...r,
+            updatedAt: new Date().toISOString(),
+            routes: r.routes.map((rt) => {
+              if (rt.id !== routeId) return rt;
+              return {
+                ...rt,
+                vehicleId: `type:${cabLabel.toLowerCase().replace(/\s+/g, '-')}`,
+                vehicleNumber: `${cabLabel} (Unassigned)`,
+                vehicleType: cabLabel,
+                capacity: cabCap,
+                recommendedCabType: cabLabel,
+                recommendedCabCapacity: cabCap,
+                cabAssignmentMode: 'cab_type_only',
+                vendorId: '',
+                vendorName: '',
+                driverId: '',
+                driverName: '',
+                driverPhone: '',
+                utilizationPercent: Math.round((rt.stops.length / Math.max(1, cabCap)) * 100),
+              };
+            }),
+          };
+          persistRosterUpdate(updated);
+          showToast(`Cleared fleet vehicle. Route set to ${cabLabel} (${cabCap} passenger seats).`, 'info');
+          return updated;
+        })
+      );
+      return;
+    }
+
     const newVeh = vehicles.find((v) => v.id === newVehicleId);
     if (!newVeh) return;
     if (!newVeh.available || newVeh.status !== 'active') {
@@ -926,6 +994,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               vehicleNumber: newVeh.vehicleNumber,
               vehicleType: newVeh.vehicleType,
               capacity: passengerSeats,
+              cabAssignmentMode: 'fleet_vehicle',
               vendorId: newVeh.vendorId,
               vendorName: newVendor?.name || rt.vendorName,
               driverId: newDriver?.id || rt.driverId,
@@ -942,6 +1011,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const overrideCabTypeInRoster = (rosterId: string, routeId: string, cabLabel: CabCategoryName) => {
+    const cabCap = cabLabel === 'Tempo Traveller' ? 12 : cabLabel === 'SUV' ? 6 : 4;
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        const target = r.routes.find((rt) => rt.id === routeId);
+        if (!target) return r;
+        if (cabCap < target.stops.length) {
+          showToast(`Cannot set ${cabLabel} (${cabCap} pax): route has ${target.stops.length} passengers.`, 'error');
+          return r;
+        }
+        const isTypeOnly =
+          target.cabAssignmentMode === 'cab_type_only' ||
+          !target.vehicleId ||
+          target.vehicleId.startsWith('type:');
+        const updated: Roster = {
+          ...r,
+          updatedAt: new Date().toISOString(),
+          routes: r.routes.map((rt) => {
+            if (rt.id !== routeId) return rt;
+            const seatTag = `${cabCap}-Seater`;
+            return {
+              ...rt,
+              recommendedCabType: cabLabel,
+              recommendedCabCapacity: cabCap,
+              vehicleType: isTypeOnly ? `${seatTag} (${cabLabel})` : rt.vehicleType,
+              vehicleId: isTypeOnly ? `type:${cabLabel.toLowerCase().replace(/\s+/g, '-')}` : rt.vehicleId,
+              vehicleNumber: isTypeOnly ? `${seatTag} (${cabLabel} — Pending Reg.)` : rt.vehicleNumber,
+              capacity: isTypeOnly ? cabCap : rt.capacity,
+              utilizationPercent: Math.round(
+                (rt.stops.length / Math.max(1, isTypeOnly ? cabCap : rt.capacity)) * 100
+              ),
+            };
+          }),
+        };
+        persistRosterUpdate(updated);
+        showToast(`Updated cab type to ${cabCap}-Seater (${cabLabel}).`);
+        return updated;
+      })
+    );
+  };
+
   const removeEmployeeFromRoute = (rosterId: string, routeId: string, employeeId: string) => {
     setRosters((prev) =>
       prev.map((r) => {
@@ -953,7 +1064,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .map((x) => {
             if (x.id !== routeId) return x;
             const stops = x.stops.filter((s) => s.employeeId !== employeeId).map((s, i) => ({ ...s, sequence: i + 1 }));
-            return { ...x, stops, utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100) };
+            return {
+              ...x,
+              routingMode: 'manual' as const,
+              isManualOrder: true,
+              sequenceMethod: 'manual' as const,
+              stops,
+              utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100),
+            };
           })
           .filter((x) => x.stops.length > 0);
         const alreadyUn = r.unassigned.some((u) => u.employeeId === employeeId);
@@ -966,12 +1084,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 employeeCode: stop.employeeCode,
                 employeeName: stop.employeeName,
                 city: stop.city,
+                originalAddress: stop.originalAddress || `${stop.locality}, ${stop.city}`,
                 reasonCode: 'manually_removed' as const,
                 reasonMessage: `Manually removed from ${rt.routeLabel}.`,
               },
             ];
         const updated: Roster = {
           ...r,
+          routingMode: 'manual',
           routes: nextRoutes,
           unassigned,
           assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
@@ -987,10 +1107,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addEmployeeToRoute = (rosterId: string, routeId: string, employeeId: string) => {
     const emp = employees.find((e) => e.id === employeeId);
     if (!emp) return;
-    if (typeof emp.lat !== 'number' || typeof emp.lng !== 'number') {
-      showToast(`${emp.name} has no coordinates yet. Verify address first.`, 'error');
-      return;
-    }
+    const hasCoords =
+      typeof emp.lat === 'number' &&
+      typeof emp.lng === 'number' &&
+      Number.isFinite(emp.lat) &&
+      Number.isFinite(emp.lng) &&
+      !(emp.lat === 0 && emp.lng === 0);
     setRosters((prev) =>
       prev.map((r) => {
         if (r.id !== rosterId) return r;
@@ -1004,38 +1126,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           showToast(`${rt.routeLabel} is full (${rt.stops.length}/${rt.capacity} passenger seats).`, 'error');
           return r;
         }
+        const origAddr = (emp.address?.addressLine || emp.locality || emp.city || '').trim();
+        const phone = emp.address?.mobile || '';
         const newStop = {
           sequence: rt.stops.length + 1,
           employeeId: emp.id,
           employeeCode: emp.employeeCode,
           employeeName: emp.name,
-          locality: emp.locality || emp.address?.addressLine || emp.city,
+          locality: emp.locality || origAddr || emp.city,
+          originalAddress: origAddr,
+          phone,
+          localityGroup: rt.zoneLabel || emp.city,
+          locationSource: (hasCoords ? 'exact_gps' : 'address_estimate') as 'exact_gps' | 'address_estimate',
           city: emp.city,
-          lat: emp.lat!,
-          lng: emp.lng!,
+          lat: hasCoords ? emp.lat! : null,
+          lng: hasCoords ? emp.lng! : null,
           etaTime: rt.officeArrivalTime,
           etaDate: rt.officeArrivalDate,
           legDistanceKm: 0,
           legDurationMin: 0,
-          cumulativeRideMin: 0,
-          directDurationMin: 0,
-          detourRatio: 1,
+          cumulativeRideMin: hasCoords ? (emp.officeDurationMin ?? 0) : 0,
+          directDistanceKm: hasCoords ? emp.officeDistanceKm : undefined,
+          directDurationMin: hasCoords ? (emp.officeDurationMin ?? 0) : 0,
+          detourRatio: hasCoords ? 1 : 0,
           pickupStatus: 'pending' as const,
+          mobileMasked: phone.replace(/\D/g, '').length >= 4 ? `••••${phone.replace(/\D/g, '').slice(-4)}` : phone,
         };
         const nextRoutes = r.routes.map((x) => {
           if (x.id !== routeId) return x;
           const stops = [...x.stops, newStop];
-          return { ...x, stops, utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100) };
+          return {
+            ...x,
+            routingMode: 'manual' as const,
+            isManualOrder: true,
+            sequenceMethod: 'manual' as const,
+            stops,
+            utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100),
+          };
         });
         const updated: Roster = {
           ...r,
+          routingMode: 'manual',
           routes: nextRoutes,
           unassigned: r.unassigned.filter((u) => u.employeeId !== employeeId),
           assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
           updatedAt: new Date().toISOString(),
         };
         persistRosterUpdate(updated);
-        showToast(`Added ${emp.name} to ${rt.routeLabel}. Click Recalculate for updated road times.`);
+        showToast(`Added ${emp.name} to ${rt.routeLabel}.`);
         return updated;
       })
     );
@@ -1094,26 +1232,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!stop) return r;
         const updated: Roster = {
           ...r,
+          routingMode: 'manual',
           updatedAt: new Date().toISOString(),
-          routes: r.routes.map((rt) => {
-            if (rt.id === fromRouteId) {
-              const stops = rt.stops
-                .filter((s) => s.employeeId !== employeeId)
-                .map((s, idx) => ({ ...s, sequence: idx + 1 }));
-              return { ...rt, stops, utilizationPercent: Math.round((stops.length / rt.capacity) * 100) };
-            }
-            if (rt.id === toRouteId) {
-              const stops = [...rt.stops, { ...stop, sequence: rt.stops.length + 1 }];
-              return { ...rt, stops, utilizationPercent: Math.round((stops.length / rt.capacity) * 100) };
-            }
-            return rt;
-          }),
+          routes: r.routes
+            .map((rt) => {
+              if (rt.id === fromRouteId) {
+                const stops = rt.stops
+                  .filter((s) => s.employeeId !== employeeId)
+                  .map((s, idx) => ({ ...s, sequence: idx + 1 }));
+                return {
+                  ...rt,
+                  routingMode: 'manual' as const,
+                  isManualOrder: true,
+                  sequenceMethod: 'manual' as const,
+                  stops,
+                  utilizationPercent: Math.round((stops.length / Math.max(1, rt.capacity)) * 100),
+                };
+              }
+              if (rt.id === toRouteId) {
+                const stops = [...rt.stops, { ...stop, sequence: rt.stops.length + 1 }];
+                return {
+                  ...rt,
+                  routingMode: 'manual' as const,
+                  isManualOrder: true,
+                  sequenceMethod: 'manual' as const,
+                  stops,
+                  utilizationPercent: Math.round((stops.length / Math.max(1, rt.capacity)) * 100),
+                };
+              }
+              return rt;
+            })
+            .filter((rt) => rt.stops.length > 0),
         };
         persistRosterUpdate(updated);
-        showToast('Employee reassigned and saved.', 'info');
+        showToast(`${stop.employeeName} moved to ${toRt.routeLabel}.`, 'info');
         return updated;
       })
     );
+  };
+
+  const applyRosterSnapshot = (snapshot: Roster) => {
+    const stamped = { ...snapshot, updatedAt: new Date().toISOString() };
+    setRosters((prev) => prev.map((r) => (r.id === snapshot.id ? stamped : r)));
+    persistRosterUpdate(stamped);
+    showToast('Reverted last route edit.', 'info');
   };
 
   const reorderStopInRoute = (
@@ -1127,6 +1289,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (r.id !== rosterId) return r;
         const updated: Roster = {
           ...r,
+          routingMode: 'manual',
           updatedAt: new Date().toISOString(),
           routes: r.routes.map((rt) => {
             if (rt.id !== routeId) return rt;
@@ -1140,6 +1303,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             next[target] = tmp;
             return {
               ...rt,
+              routingMode: 'manual' as const,
+              isManualOrder: true,
+              sequenceMethod: 'manual' as const,
               stops: next.map((s, i) => ({ ...s, sequence: i + 1 })),
             };
           }),
@@ -1148,6 +1314,153 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return updated;
       })
     );
+  };
+
+  const moveStopToPositionInRoute = (
+    rosterId: string,
+    routeId: string,
+    draggedEmployeeId: string,
+    targetEmployeeId: string
+  ) => {
+    if (draggedEmployeeId === targetEmployeeId) return;
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        const updated: Roster = {
+          ...r,
+          routingMode: 'manual',
+          updatedAt: new Date().toISOString(),
+          routes: r.routes.map((rt) => {
+            if (rt.id !== routeId) return rt;
+            const fromIdx = rt.stops.findIndex((s) => s.employeeId === draggedEmployeeId);
+            const toIdx = rt.stops.findIndex((s) => s.employeeId === targetEmployeeId);
+            if (fromIdx < 0 || toIdx < 0) return rt;
+            const next = [...rt.stops];
+            const [moved] = next.splice(fromIdx, 1);
+            next.splice(toIdx, 0, moved);
+            return {
+              ...rt,
+              routingMode: 'manual' as const,
+              isManualOrder: true,
+              sequenceMethod: 'manual' as const,
+              stops: next.map((s, i) => ({ ...s, sequence: i + 1 })),
+            };
+          }),
+        };
+        persistRosterUpdate(updated);
+        showToast('Stop order updated manually (saved).', 'info');
+        return updated;
+      })
+    );
+  };
+
+  const restoreOptimizedOrder = (rosterId: string, routeId: string) => {
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        const targetRt = r.routes.find((rt) => rt.id === routeId);
+        if (!targetRt?.optimizedStopIds?.length) {
+          showToast('No saved optimized stop order found. Use Recalculate Sequence instead.', 'info');
+          return r;
+        }
+        const rankMap = new Map(targetRt.optimizedStopIds.map((id, i) => [id, i]));
+        const nextRoutes = r.routes.map((rt) => {
+          if (rt.id !== routeId) return rt;
+          const sorted = [...rt.stops].sort((a, b) => {
+            const ra = rankMap.get(a.employeeId) ?? 9999;
+            const rb = rankMap.get(b.employeeId) ?? 9999;
+            return ra - rb;
+          });
+          const restoredMode =
+            rt.geometrySource === 'osrm' ? ('gps' as const) : ('address_provisional' as const);
+          return {
+            ...rt,
+            routingMode: restoredMode,
+            isManualOrder: false,
+            sequenceMethod:
+              rt.geometrySource === 'osrm'
+                ? ('osrm_exact_tsp' as const)
+                : rt.tripType === 'pickup'
+                ? ('locality_pickup' as const)
+                : ('locality_drop' as const),
+            stops: sorted.map((s, i) => ({ ...s, sequence: i + 1 })),
+          };
+        });
+        const anyManual = nextRoutes.some((rt) => rt.isManualOrder);
+        const allGps = nextRoutes.length > 0 && nextRoutes.every((rt) => rt.routingMode === 'gps' && rt.geometrySource === 'osrm');
+        const someGps = nextRoutes.some((rt) => rt.routingMode === 'gps' && rt.geometrySource === 'osrm');
+        const updated: Roster = {
+          ...r,
+          routingMode: anyManual ? 'manual' : allGps ? 'gps' : someGps ? 'hybrid' : 'address_provisional',
+          routes: nextRoutes,
+          updatedAt: new Date().toISOString(),
+        };
+        persistRosterUpdate(updated);
+        showToast(`Restored optimized stop order for ${targetRt.routeLabel}.`);
+        return updated;
+      })
+    );
+  };
+
+  const recalculateRouteSequence: AppContextValue['recalculateRouteSequence'] = async (
+    rosterId,
+    routeId,
+    force = false
+  ) => {
+    const data = await apiFetch(
+      `/api/companies/${encodeURIComponent(activeCompanyId)}/rosters/${encodeURIComponent(rosterId)}/recalculate-sequence`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ routeId, force }),
+      }
+    );
+    const updated: Roster = data.roster;
+    setRosters((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    const skipped = Array.isArray(data.skippedManualRouteIds) ? data.skippedManualRouteIds.length : 0;
+    const recalc = Array.isArray(data.recalculatedRouteIds) ? data.recalculatedRouteIds.length : 0;
+    if (skipped > 0 && recalc === 0) {
+      showToast('Skipped manually adjusted route(s) to preserve your edits.', 'info');
+    } else if (skipped > 0) {
+      showToast(`Recalculated ${recalc} route(s); preserved ${skipped} manually adjusted route(s).`, 'info');
+    } else {
+      showToast(`Recalculated stop order for ${recalc} route(s).`);
+    }
+    return {
+      roster: updated,
+      recalculatedRouteIds: data.recalculatedRouteIds || [],
+      skippedManualRouteIds: data.skippedManualRouteIds || [],
+    };
+  };
+
+  const changeRouteCapacity: AppContextValue['changeRouteCapacity'] = async (
+    rosterId,
+    routeId,
+    newSeats,
+    autoSplit = false
+  ) => {
+    const data = await apiFetch(
+      `/api/companies/${encodeURIComponent(activeCompanyId)}/rosters/${encodeURIComponent(rosterId)}/change-route-capacity`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ routeId, newSeats, autoSplit }),
+      }
+    );
+    if (data.requiresSplitConfirmation) {
+      return {
+        requiresSplitConfirmation: true,
+        message: data.message,
+        currentCount: data.currentCount,
+        proposedSplitSizes: data.proposedSplitSizes,
+      };
+    }
+    const updated: Roster = data.roster;
+    setRosters((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    showToast(
+      data.split
+        ? `Split route into balanced ${newSeats}-Seater cabs and re-optimized stop order.`
+        : `Updated route capacity to ${newSeats}-Seater.`
+    );
+    return { roster: updated, split: Boolean(data.split) };
   };
 
   const updateStopPickupStatus = (
@@ -1356,11 +1669,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hydratePersistedRoster,
         updateRosterStatus,
         replaceVehicleInRoster,
+        overrideCabTypeInRoster,
         moveEmployeeBetweenCabs,
         removeEmployeeFromRoute,
         addEmployeeToRoute,
         deleteRouteFromRoster,
         reorderStopInRoute,
+        moveStopToPositionInRoute,
+        restoreOptimizedOrder,
+        recalculateRouteSequence,
+        changeRouteCapacity,
+        applyRosterSnapshot,
         updateStopPickupStatus,
         startTrip,
         completeTrip,

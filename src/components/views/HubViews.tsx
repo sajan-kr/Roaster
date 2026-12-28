@@ -9,24 +9,33 @@ import {
   Copy,
   Download,
   Globe,
+  GripVertical,
   Loader2,
   Lock,
   MapPin,
   Printer,
+  RotateCcw,
   Trash2,
+  Undo2,
   UserMinus,
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/apiClient.ts';
 import { formatTime12Hour } from '../../lib/i18n.ts';
-import { isStrictVerifiedStatus, resolveEmployeeVerificationStatus } from '../../lib/locationStatus.ts';
+import { CAB_TYPES } from '../../lib/optimizer.ts';
+import type { CabCategoryName } from '../../lib/types.ts';
 import {
+  buildAllocationReportRows,
   buildEmployeeReportRows,
   buildRosterExportRows,
   exportCabWiseRosterPdf,
   exportDriverRouteSheetPdf,
+  exportRowsToCsv,
   exportRowsToExcel,
+  getCabSeatBadge,
+  getRouteModeLabel,
+  getSequenceMethodLabel,
 } from '../../lib/exports.ts';
 import { DriversView, VehiclesView, VendorsView } from './FleetView.tsx';
 import { OfficesView, ShiftsView } from './OfficesAndShiftsView.tsx';
@@ -126,8 +135,11 @@ export const RoutesAndMapView: React.FC = () => {
     activeRoster,
     setActiveRosterId,
     offices,
+    shifts,
     employees,
     vehicles,
+    drivers,
+    vendors,
     updateRosterStatus,
     duplicateRoster,
     deleteRoster,
@@ -135,8 +147,13 @@ export const RoutesAndMapView: React.FC = () => {
     addEmployeeToRoute,
     removeEmployeeFromRoute,
     replaceVehicleInRoster,
+    overrideCabTypeInRoster,
     moveEmployeeBetweenCabs,
     reorderStopInRoute,
+    moveStopToPositionInRoute,
+    restoreOptimizedOrder,
+    recalculateRouteSequence,
+    changeRouteCapacity,
     refreshWorkspace,
     showToast,
     setView,
@@ -146,7 +163,19 @@ export const RoutesAndMapView: React.FC = () => {
   const [confirmDeleteRoster, setConfirmDeleteRoster] = useState(false);
   const [deletingRoster, setDeletingRoster] = useState(false);
   const [autoAssigning, setAutoAssigning] = useState(false);
+  const [retryingUnassigned, setRetryingUnassigned] = useState(false);
   const [addEmpPick, setAddEmpPick] = useState<Record<string, string>>({});
+  const [dragState, setDragState] = useState<{ employeeId: string; fromRouteId: string } | null>(null);
+  const [dropTargetRouteId, setDropTargetRouteId] = useState<string | null>(null);
+  const [dropTargetStopKey, setDropTargetStopKey] = useState<string | null>(null);
+  const [recalcRouteId, setRecalcRouteId] = useState<string | null>(null);
+  const [changingCapRouteId, setChangingCapRouteId] = useState<string | null>(null);
+  const [splitConfirm, setSplitConfirm] = useState<{
+    routeId: string;
+    newSeats: 4 | 6;
+    message: string;
+    proposedSplitSizes: number[];
+  } | null>(null);
 
   const office = activeRoster
     ? offices.find((o) => o.id === activeRoster.officeId) || offices[0]
@@ -235,6 +264,85 @@ export const RoutesAndMapView: React.FC = () => {
     }
   };
 
+  const handleRetryEligibleUnassigned = async () => {
+    if (!activeRoster || !activeCompanyId || retryingUnassigned) return;
+    const targetOffice = offices.find((o) => o.id === activeRoster.officeId) || offices[0];
+    const targetShift = shifts.find((s) => s.id === activeRoster.shiftId) || shifts[0];
+    if (!targetOffice || !targetShift) {
+      showToast('Office or shift configuration missing.', 'error');
+      return;
+    }
+    setRetryingUnassigned(true);
+    try {
+      const empSource = employees.filter((e) => e.status === 'active' && e.shiftId === targetShift.id);
+      const fallbackSource = empSource.length > 0 ? empSource : employees.filter((e) => e.status === 'active');
+      const res = await apiFetch('/api/rosters/generate-from-addresses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-company-id': activeCompanyId },
+        body: JSON.stringify({
+          companyId: activeCompanyId,
+          officeId: targetOffice.id,
+          shiftId: targetShift.id,
+          rosterDate: activeRoster.rosterDate,
+          tripType: activeRoster.tripType,
+          employeeIds: fallbackSource.map((e) => e.id),
+          cabSelectionMode: activeRoster.cabSelectionMode || 'auto',
+          preferredMaxGroupSize: activeRoster.cabSelectionMode === '4-seater' ? 4 : 6,
+          strictShiftCheck: true,
+          useGpsWhenAvailable: true,
+          saveDraft: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not regenerate roster from addresses.');
+      await refreshWorkspace(activeCompanyId);
+      if (data.roster?.id) {
+        setActiveRosterId(data.roster.id);
+        showToast(
+          `Created ${data.roster.rosterNumber || `v${data.roster.versionNumber || 1}`}: ${data.roster.assignedEmployees}/${data.roster.totalEmployees} assigned.`
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Regeneration failed.', 'error');
+    } finally {
+      setRetryingUnassigned(false);
+    }
+  };
+
+  const handleCapacitySwitch = async (routeId: string, newSeats: 4 | 6, autoSplit = false) => {
+    if (!activeRoster || changingCapRouteId) return;
+    setChangingCapRouteId(routeId);
+    try {
+      const res = await changeRouteCapacity(activeRoster.id, routeId, newSeats, autoSplit);
+      if (res.requiresSplitConfirmation) {
+        setSplitConfirm({
+          routeId,
+          newSeats,
+          message: res.message || `Switching to ${newSeats}-Seater requires splitting this route.`,
+          proposedSplitSizes: res.proposedSplitSizes || [],
+        });
+      } else {
+        setSplitConfirm(null);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not change capacity.', 'error');
+    } finally {
+      setChangingCapRouteId(null);
+    }
+  };
+
+  const handleRecalculate = async (routeId?: string, force = false) => {
+    if (!activeRoster || recalcRouteId) return;
+    setRecalcRouteId(routeId || '__all__');
+    try {
+      await recalculateRouteSequence(activeRoster.id, routeId, force);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Recalculate failed.', 'error');
+    } finally {
+      setRecalcRouteId(null);
+    }
+  };
+
   if (!activeRoster) {
     return (
       <div className="space-y-5">
@@ -266,9 +374,14 @@ export const RoutesAndMapView: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Route Management &amp; Map</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Route Management &amp; Map</h1>
+            <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+              {getRouteModeLabel(activeRoster.routingMode)}
+            </span>
+          </div>
           <p className="mt-1 text-sm text-slate-600">
-            {activeRoster.shiftName} · {activeRoster.rosterDate} · {activeRoster.tripType.toUpperCase()} · {activeRoster.officeName}
+            {activeRoster.rosterNumber ? `${activeRoster.rosterNumber} · ` : ''}{activeRoster.shiftName} · {activeRoster.rosterDate} · {activeRoster.tripType.toUpperCase()} · {activeRoster.officeName}
           </p>
         </div>
 
@@ -281,7 +394,7 @@ export const RoutesAndMapView: React.FC = () => {
             >
               {rosters.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.rosterDate} — {r.shiftName} ({r.tripType}, {r.status})
+                  {r.rosterNumber || `v${r.versionNumber || 1}`} · {r.rosterDate} — {r.shiftName} ({r.tripType}, {r.status})
                 </option>
               ))}
             </select>
@@ -298,7 +411,18 @@ export const RoutesAndMapView: React.FC = () => {
           >
             <Copy className="h-3.5 w-3.5" /> Duplicate
           </button>
-          {activeRoster.status !== 'locked' && (
+          {activeRoster.status === 'draft' && (
+            <button
+              onClick={() => void handleRecalculate(undefined, false)}
+              disabled={recalcRouteId !== null}
+              title="Recalculate unedited routes (preserves manually adjusted routes)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              {recalcRouteId === '__all__' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+              Recalculate
+            </button>
+          )}
+          {activeRoster.status === 'draft' && (
             <button
               onClick={() => void handleAutoAssignCabs()}
               disabled={autoAssigning}
@@ -308,27 +432,52 @@ export const RoutesAndMapView: React.FC = () => {
               Auto Assign Cabs
             </button>
           )}
-          <button
-            onClick={() => updateRosterStatus(activeRoster.id, 'approved')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
-          </button>
-          <button
-            onClick={() => updateRosterStatus(activeRoster.id, 'locked')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
-          >
-            <Lock className="h-3.5 w-3.5" /> Lock
-          </button>
-          <button
-            onClick={() => setConfirmDeleteRoster(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
-            title="Delete Roster"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {activeRoster.status === 'draft' && activeRoster.unassigned.length > 0 && (
+            <button
+              onClick={() => void handleRetryEligibleUnassigned()}
+              disabled={retryingUnassigned}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-white px-3 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50 disabled:opacity-60 cursor-pointer"
+            >
+              {retryingUnassigned ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
+              Retry Eligible Unassigned
+            </button>
+          )}
+          {activeRoster.status === 'draft' && (
+            <button
+              onClick={() => updateRosterStatus(activeRoster.id, 'approved')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+            </button>
+          )}
+          {activeRoster.status !== 'locked' && (
+            <button
+              onClick={() => updateRosterStatus(activeRoster.id, 'locked')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+            >
+              <Lock className="h-3.5 w-3.5" /> Lock
+            </button>
+          )}
+          {activeRoster.status === 'draft' && (
+            <button
+              onClick={() => setConfirmDeleteRoster(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+              title="Delete Draft Roster"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
+
+      {(activeRoster.status === 'approved' || activeRoster.status === 'locked') && (
+        <div className="rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-xs text-slate-800 flex items-center gap-2">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#0B1F3A]" />
+          <span>
+            <strong>v{activeRoster.versionNumber || 1} ({activeRoster.status.toUpperCase()})</strong> is preserved and read-only. Click <strong>Duplicate</strong> or <strong>New</strong> to create an editable draft version without overwriting history.
+          </span>
+        </div>
+      )}
 
       {/* Route Management KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
@@ -393,6 +542,12 @@ export const RoutesAndMapView: React.FC = () => {
           <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Driver Route Sheet (PDF)
         </button>
         <button
+          onClick={() => exportRowsToCsv(`smartcab_allocation_v${activeRoster.versionNumber || 1}_${activeRoster.rosterDate}.csv`, buildAllocationReportRows(activeRoster, employees))}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+        >
+          <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Allocation Report (CSV)
+        </button>
+        <button
           onClick={() => window.print()}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
         >
@@ -405,14 +560,35 @@ export const RoutesAndMapView: React.FC = () => {
         <div className="space-y-4 lg:col-span-5 max-h-[720px] overflow-y-auto pr-1">
           {activeRoster.routes.map((rt) => {
             const isSelected = selectedCabId === rt.id;
+            const isDropHover = dropTargetRouteId === rt.id;
             const overCap = rt.stops.length > rt.capacity;
+            const isProv = rt.routingMode === 'address_provisional' || rt.geometrySource === 'address_estimate';
             const pickEmpId = addEmpPick[rt.id] || '';
             return (
               <div
                 key={rt.id}
                 onClick={() => setSelectedCabId(rt.id)}
+                onDragOver={(ev) => {
+                  if (activeRoster.status !== 'draft' || !dragState || dragState.fromRouteId === rt.id) return;
+                  ev.preventDefault();
+                  setDropTargetRouteId(rt.id);
+                }}
+                onDragLeave={() => {
+                  if (dropTargetRouteId === rt.id) setDropTargetRouteId(null);
+                }}
+                onDrop={(ev) => {
+                  ev.preventDefault();
+                  setDropTargetRouteId(null);
+                  if (activeRoster.status !== 'draft' || !dragState || dragState.fromRouteId === rt.id) return;
+                  moveEmployeeBetweenCabs(activeRoster.id, dragState.employeeId, dragState.fromRouteId, rt.id);
+                  setDragState(null);
+                }}
                 className={`rounded-xl border bg-white p-4 transition-colors cursor-pointer ${
-                  isSelected ? 'border-[#1D4ED8] bg-blue-50/20' : 'border-slate-200 hover:border-slate-300'
+                  isDropHover
+                    ? 'border-2 border-dashed border-[#1D4ED8] bg-blue-50/40'
+                    : isSelected
+                    ? 'border-[#1D4ED8] bg-blue-50/20'
+                    : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -420,27 +596,49 @@ export const RoutesAndMapView: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: rt.color }} />
                       <span className="text-sm font-bold text-[#0B1F3A]">{rt.routeName || rt.routeLabel}</span>
+                      <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                        {getCabSeatBadge(rt.capacity)}
+                      </span>
                       <span className={`text-xs font-semibold ${overCap ? 'text-red-700' : 'text-slate-600'}`}>
                         {rt.stops.length}/{rt.capacity} pax
                       </span>
-                      {rt.recommendedCabType && (
-                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                          {rt.recommendedCabType}
-                        </span>
-                      )}
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                        rt.routingMode === 'gps'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : rt.routingMode === 'manual'
+                          ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}>
+                        {getRouteModeLabel(rt.routingMode)}
+                      </span>
                     </div>
-                    <div className="mt-1 text-xs text-slate-600">
+                    <div className="mt-1 text-[11px] text-slate-600">
                       {rt.cabAssignmentMode === 'cab_type_only' || !rt.vehicleId || rt.vehicleId.startsWith('type:')
-                        ? `Cab type: ${rt.recommendedCabType || rt.vehicleNumber} (No fleet cab assigned yet)`
-                        : `Cab: ${rt.vehicleNumber} · Driver: ${rt.driverName || 'Unassigned'}${rt.driverPhone ? ` · ${rt.driverPhone}` : ''}`}
+                        ? `${getCabSeatBadge(rt.capacity)} · Pending Assignment`
+                        : `Cab: ${rt.vehicleNumber} · Driver: ${rt.driverName || 'Pending Assignment'}${rt.driverPhone ? ` · ${rt.driverPhone}` : ''}`}
+                      {' · '}
+                      <span className="font-medium text-slate-700">{getSequenceMethodLabel(rt.sequenceMethod)}</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] font-medium text-[#0B1F3A]/80">
+                      {rt.tripType === 'pickup' ? (
+                        <>Final destination: <span className="font-semibold">{rt.officeName}</span></>
+                      ) : (
+                        <>Starting point: <span className="font-semibold">{rt.officeName}</span></>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-start gap-2">
                     <div className="text-right font-mono text-xs tabular-nums">
-                      <div className="font-bold text-[#0B1F3A]">{rt.totalDistanceKm} km</div>
-                      <div className="text-slate-500">{rt.totalDurationMin} min</div>
+                      {isProv || rt.totalDistanceKm <= 0 ? (
+                        <div className="font-sans text-[11px] font-medium text-amber-800">Address-based est.</div>
+                      ) : (
+                        <>
+                          <div className="font-bold text-[#0B1F3A]">{rt.totalDistanceKm} km</div>
+                          <div className="text-slate-500">{rt.totalDurationMin} min</div>
+                        </>
+                      )}
                     </div>
-                    {activeRoster.status !== 'locked' && (
+                    {activeRoster.status === 'draft' && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -462,64 +660,184 @@ export const RoutesAndMapView: React.FC = () => {
                   </div>
                 )}
 
-                {/* Replace Vehicle Control (blocks unavailable vehicles) */}
-                <div className="mt-3 flex items-center gap-2 text-[11px]" onClick={(e) => e.stopPropagation()}>
-                  <span className="text-slate-500 shrink-0">Vehicle:</span>
-                  <select
-                    value={rt.vehicleId || ''}
-                    disabled={activeRoster.status === 'locked'}
-                    onChange={(e) => replaceVehicleInRoster(activeRoster.id, rt.id, e.target.value)}
-                    className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium disabled:opacity-60"
-                  >
-                    {(rt.cabAssignmentMode === 'cab_type_only' || !rt.vehicleId || rt.vehicleId.startsWith('type:')) && (
-                      <option value={rt.vehicleId || ''}>
-                        {rt.recommendedCabType || rt.vehicleNumber} (No fleet cab assigned)
-                      </option>
+                {/* Quick 4/6-Seater Switcher + Recalculate / Restore Order */}
+                {activeRoster.status === 'draft' && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      disabled={changingCapRouteId === rt.id}
+                      onClick={() => void handleCapacitySwitch(rt.id, 4, false)}
+                      className={`rounded border px-2 py-1 font-semibold cursor-pointer ${
+                        rt.capacity === 4
+                          ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      4-Seater
+                    </button>
+                    <button
+                      type="button"
+                      disabled={changingCapRouteId === rt.id}
+                      onClick={() => void handleCapacitySwitch(rt.id, 6, false)}
+                      className={`rounded border px-2 py-1 font-semibold cursor-pointer ${
+                        rt.capacity === 6
+                          ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      6-Seater
+                    </button>
+                    <button
+                      type="button"
+                      disabled={recalcRouteId === rt.id}
+                      onClick={() => void handleRecalculate(rt.id, true)}
+                      className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {recalcRouteId === rt.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
+                      Recalculate
+                    </button>
+                    {rt.isManualOrder && rt.optimizedStopIds && rt.optimizedStopIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => restoreOptimizedOrder(activeRoster.id, rt.id)}
+                        className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        <Undo2 className="h-3 w-3" /> Restore Optimized
+                      </button>
                     )}
-                    {vehicles.map((v) => {
-                      const pax = v.includesDriverInCapacity ? Math.max(1, v.capacity - 1) : v.capacity;
-                      const tooSmall = pax < rt.stops.length;
-                      const blocked = !v.available || v.status !== 'active' || tooSmall;
-                      return (
-                        <option key={v.id} value={v.id} disabled={blocked && v.id !== rt.vehicleId}>
-                          {v.vehicleNumber} ({pax} pax
-                          {!v.available || v.status !== 'active'
-                            ? ` · ${v.status === 'maintenance' ? 'Maintenance' : 'Unavailable'}`
-                            : tooSmall
-                            ? ' · Too small'
-                            : ''}
-                          )
+                  </div>
+                )}
+
+                {/* Cab Type Override & Replace Vehicle Controls (blocks unavailable/undersized vehicles) */}
+                <div className="mt-2.5 space-y-2 text-[11px]" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-2">
+                    <span className="w-16 text-slate-500 shrink-0">Cab Type:</span>
+                    <select
+                      aria-label="Override recommended cab type"
+                      value={rt.recommendedCabType || (rt.stops.length > 6 ? 'Tempo Traveller' : rt.stops.length > 4 ? 'SUV' : 'Sedan')}
+                      disabled={activeRoster.status !== 'draft'}
+                      onChange={(e) =>
+                        overrideCabTypeInRoster(activeRoster.id, rt.id, e.target.value as CabCategoryName)
+                      }
+                      className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium disabled:opacity-60"
+                    >
+                      {CAB_TYPES.map((spec) => (
+                        <option
+                          key={spec.id}
+                          value={spec.label}
+                          disabled={spec.passengerSeats < rt.stops.length}
+                        >
+                          {spec.label} ({spec.passengerSeats} pax excl. driver
+                          {spec.passengerSeats < rt.stops.length ? ' · Too small' : ''})
                         </option>
-                      );
-                    })}
-                  </select>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-16 text-slate-500 shrink-0">Vehicle:</span>
+                    <select
+                      aria-label="Assign fleet vehicle"
+                      value={rt.vehicleId || ''}
+                      disabled={activeRoster.status !== 'draft'}
+                      onChange={(e) => replaceVehicleInRoster(activeRoster.id, rt.id, e.target.value)}
+                      className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium disabled:opacity-60"
+                    >
+                      <option value={`type:${(rt.recommendedCabType || 'sedan').toLowerCase().includes('tempo') ? 'tempo' : (rt.recommendedCabType || '').toLowerCase().includes('suv') ? 'suv' : 'sedan'}`}>
+                        {getCabSeatBadge(rt.capacity)} (Cab type only — unassigned)
+                      </option>
+                      {vehicles.map((v) => {
+                        const pax = v.includesDriverInCapacity ? Math.max(1, v.capacity - 1) : v.capacity;
+                        const tooSmall = pax < rt.stops.length;
+                        const blocked = !v.available || v.status !== 'active' || tooSmall;
+                        return (
+                          <option key={v.id} value={v.id} disabled={blocked && v.id !== rt.vehicleId}>
+                            {v.vehicleNumber} ({pax} pax
+                            {!v.available || v.status !== 'active'
+                              ? ` · ${v.status === 'maintenance' ? 'Maintenance' : 'Unavailable'}`
+                              : tooSmall
+                              ? ' · Too small'
+                              : ''}
+                            )
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
                 </div>
 
                 {/* Numbered Stops */}
                 <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
                   {rt.stops.map((s, idx) => {
-                    const liveEmp = empMap.get(s.employeeId);
-                    const unverified = liveEmp && !isStrictVerifiedStatus(resolveEmployeeVerificationStatus(liveEmp));
+                    const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
+                    const stopKey = `${rt.id}:${s.employeeId}`;
+                    const isStopDropTarget = dropTargetStopKey === stopKey;
                     return (
-                      <div key={s.employeeId} className="flex items-center justify-between gap-2 py-2 text-xs" onClick={(e) => e.stopPropagation()}>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 truncate font-semibold text-[#0B1F3A]">
-                            <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
-                            <span className="truncate">{s.employeeName}</span>
-                            {unverified && (
-                              <span title="Employee address needs re-verification" className="text-amber-600">
-                                <AlertTriangle className="h-3 w-3" />
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate text-[11px] text-slate-500">
-                            {s.locality}, {s.city} · {formatTime12Hour(s.etaTime)}
-                            {s.etaDate !== activeRoster.rosterDate && (
-                              <span className="ml-1 font-semibold text-amber-700">(+1 day)</span>
-                            )}
+                      <div
+                        key={s.employeeId}
+                        draggable={activeRoster.status === 'draft'}
+                        onDragStart={() => setDragState({ employeeId: s.employeeId, fromRouteId: rt.id })}
+                        onDragOver={(ev) => {
+                          if (activeRoster.status !== 'draft' || !dragState) return;
+                          if (dragState.fromRouteId === rt.id && dragState.employeeId !== s.employeeId) {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            setDropTargetStopKey(stopKey);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetStopKey === stopKey) setDropTargetStopKey(null);
+                        }}
+                        onDrop={(ev) => {
+                          if (
+                            activeRoster.status === 'draft' &&
+                            dragState &&
+                            dragState.fromRouteId === rt.id &&
+                            dragState.employeeId !== s.employeeId
+                          ) {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            moveStopToPositionInRoute(activeRoster.id, rt.id, dragState.employeeId, s.employeeId);
+                            setDragState(null);
+                            setDropTargetStopKey(null);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDragState(null);
+                          setDropTargetRouteId(null);
+                          setDropTargetStopKey(null);
+                        }}
+                        className={`flex items-start justify-between gap-2 py-2 text-xs ${
+                          isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
+                        } ${
+                          activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing' : ''
+                        }`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-start gap-1.5 min-w-0">
+                          {activeRoster.status === 'draft' && (
+                            <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
+                              <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
+                              <span>{s.employeeName}</span>
+                              {(s.phone || s.mobileMasked) && (
+                                <span className="text-[10px] font-normal text-slate-500">{s.phone || s.mobileMasked}</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-600 break-words">
+                              {s.originalAddress || `${s.locality}, ${s.city}`}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500">
+                              {isEst
+                                ? `Address-based estimate · Window: ${formatTime12Hour(s.etaTime)}`
+                                : `Home→Office: ${s.directDistanceKm !== undefined ? `${s.directDistanceKm} km / ` : ''}${s.directDurationMin} min · ${formatTime12Hour(s.etaTime)}${
+                                    s.etaDate !== activeRoster.rosterDate ? ` (next day, ${s.etaDate})` : ''
+                                  }`}
+                            </div>
                           </div>
                         </div>
-                        {activeRoster.status !== 'locked' && (
+                        {activeRoster.status === 'draft' && (
                           <div className="flex shrink-0 items-center gap-1">
                             <button
                               onClick={() => reorderStopInRoute(activeRoster.id, rt.id, s.employeeId, 'up')}
@@ -564,7 +882,7 @@ export const RoutesAndMapView: React.FC = () => {
                 </div>
 
                 {/* Add Employee to Route */}
-                {activeRoster.status !== 'locked' && rt.stops.length < rt.capacity && eligibleToAdd.length > 0 && (
+                {activeRoster.status === 'draft' && rt.stops.length < rt.capacity && eligibleToAdd.length > 0 && (
                   <div className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2" onClick={(e) => e.stopPropagation()}>
                     <select
                       value={pickEmpId}
@@ -597,14 +915,66 @@ export const RoutesAndMapView: React.FC = () => {
 
           {activeRoster.unassigned.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs">
-              <div className="font-bold text-amber-900">Unassigned Employees ({activeRoster.unassigned.length})</div>
-              <ul className="mt-2 space-y-1 text-[11px] text-amber-900">
-                {activeRoster.unassigned.map((u) => (
-                  <li key={u.employeeId} className="flex justify-between gap-2">
-                    <span className="font-semibold">{u.employeeName}</span>
-                    <span className="text-amber-700 text-right">{u.reasonMessage}</span>
-                  </li>
-                ))}
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-amber-900">
+                  Unassigned Employees ({activeRoster.unassigned.length})
+                </div>
+                <button
+                  onClick={() => setView('address_verification')}
+                  className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                >
+                  Open Verification →
+                </button>
+              </div>
+              <ul className="mt-2.5 divide-y divide-amber-200/70 text-[11px] text-amber-900">
+                {activeRoster.unassigned.map((u) => {
+                  const emp = empMap.get(u.employeeId);
+                  const openRoutes = activeRoster.routes.filter((rt) => rt.stops.length < rt.capacity);
+                  return (
+                    <li key={u.employeeId} className="py-2 first:pt-0 last:pb-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-amber-950">{u.employeeName}</div>
+                          <div className="text-amber-800">{u.reasonMessage}</div>
+                          {(u.originalAddress || emp?.address?.addressLine) && (
+                            <div className="text-[10px] text-slate-600 truncate">
+                              {u.originalAddress || emp?.address?.addressLine}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => setView('address_verification')}
+                          className="shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                          Optional GPS
+                        </button>
+                      </div>
+                      {activeRoster.status === 'draft' && openRoutes.length > 0 && (
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <select
+                            aria-label={`Assign ${u.employeeName} to route`}
+                            defaultValue=""
+                            onChange={(e) => {
+                              const rId = e.target.value;
+                              if (rId) {
+                                addEmployeeToRoute(activeRoster.id, rId, u.employeeId);
+                                e.target.value = '';
+                              }
+                            }}
+                            className="flex-1 rounded border border-amber-300 bg-white px-2 py-0.5 text-[10px] text-[#0B1F3A]"
+                          >
+                            <option value="">+ Add manually to open route...</option>
+                            {openRoutes.map((rt) => (
+                              <option key={rt.id} value={rt.id}>
+                                {rt.routeLabel} ({rt.stops.length}/{rt.capacity} pax)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -643,6 +1013,44 @@ export const RoutesAndMapView: React.FC = () => {
                 className="rounded-md bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer disabled:opacity-60"
               >
                 {deletingRoster ? 'Deleting...' : 'Delete Roster'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Capacity Split Inline Confirm Modal */}
+      {splitConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+              <div>
+                <h3 className="text-base font-bold text-[#0B1F3A]">Confirm Split to 4-Seater Cabs</h3>
+                <p className="mt-1.5 text-xs text-slate-600">{splitConfirm.message}</p>
+                {splitConfirm.proposedSplitSizes.length > 0 && (
+                  <p className="mt-2 text-xs font-medium text-[#1D4ED8]">
+                    Proposed balanced cabs: {splitConfirm.proposedSplitSizes.map((sz, i) => `Cab ${i + 1}: ${sz} pax`).join(' · ')}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitConfirm(null)}
+                className="rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={changingCapRouteId === splitConfirm.routeId}
+                onClick={() => void handleCapacitySwitch(splitConfirm.routeId, splitConfirm.newSeats, true)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] cursor-pointer disabled:opacity-60"
+              >
+                {changingCapRouteId === splitConfirm.routeId && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Split &amp; Re-optimize
               </button>
             </div>
           </div>
