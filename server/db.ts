@@ -436,6 +436,7 @@ function seedInitialCompanyIfEmpty() {
         currency: 'INR',
         timezone: 'Asia/Kolkata',
         language: 'en',
+        femaleFirstDropPolicy: true,
       }),
       now,
       now
@@ -451,12 +452,12 @@ function seedInitialCompanyIfEmpty() {
     `).run(
       'off-mohali-hq',
       companyId,
-      'Canary Yellow Logistics – Mohali Office',
-      'Unit 203, 2nd Floor, Tower A, Bestech Business Towers, Sector 66, Mohali, Punjab, India.',
-      'Bestech Business Towers',
-      'Unit 203, 2nd Floor, Tower A',
+      'Canary Yellow Logistics Private Limited – Mohali Office',
+      'Unit A-203, 2nd Floor, Tower A, Bestech Business Towers, Plot No. 1, Sector 66, SAS Nagar, Mohali, Punjab 160062, India.',
+      'Bestech Business Towers, Plot No. 1',
+      'Unit A-203, 2nd Floor, Tower A',
       'Sector 66',
-      'S.A.S. Nagar (Mohali)',
+      'SAS Nagar (Mohali)',
       'India',
       'Punjab',
       'Mohali',
@@ -532,6 +533,9 @@ function runMigrations() {
   ensureColumn('employees', 'pickup_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'drop_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'gender', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('companies', 'cin', "TEXT NOT NULL DEFAULT ''");
+
+  ensureColumn('employees', 'drop_priority', "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn('employees', 'department', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'special_instructions', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'deleted_at', 'TEXT');
@@ -560,12 +564,20 @@ function runMigrations() {
   ensureColumn('rosters', 'roster_number', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('rosters', 'routing_mode', "TEXT NOT NULL DEFAULT 'gps'");
   ensureColumn('rosters', 'cab_capacity_mode', "TEXT NOT NULL DEFAULT 'auto'");
+  ensureColumn('rosters', 'female_first_policy', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('rosters', 'policy_summary_json', "TEXT NOT NULL DEFAULT '{}'");
 
   ensureColumn('cab_routes', 'routing_mode', "TEXT NOT NULL DEFAULT 'gps'");
   ensureColumn('cab_routes', 'zone_label', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('cab_routes', 'optimized_stop_ids_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('cab_routes', 'is_manual_order', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('cab_routes', 'sequence_method', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('cab_routes', 'female_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'male_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'unspecified_gender_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'female_first_applied', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'has_policy_violation', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('cab_routes', 'final_drop_employee_name', "TEXT NOT NULL DEFAULT ''");
 
   // Safely migrate route_stops so lat/lng are nullable (provisional address-based routes never store fake coords!)
   const stopCols = db.prepare('PRAGMA table_info(route_stops)').all() as { name: string; notnull: number }[];
@@ -633,13 +645,50 @@ function runMigrations() {
   ensureColumn('route_stops', 'phone', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('route_stops', 'locality_group', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('route_stops', 'location_source', "TEXT NOT NULL DEFAULT 'exact_gps'");
+  ensureColumn('route_stops', 'gender', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('route_stops', 'drop_priority', "TEXT NOT NULL DEFAULT 'unspecified'");
+  ensureColumn('route_stops', 'needs_gender_review', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('route_stops', 'is_last_drop', 'INTEGER NOT NULL DEFAULT 0');
 
-  // Upgrade the legacy initial Canary Yellow office row ONLY if it still carries the old default label
+  // Ensure Canary Yellow Logistics carries exact legal name, CIN, default female-first policy,
+  // and official Bestech Business Towers Plot No. 1 Sector 66 Mohali office address.
+  const cyl = db
+    .prepare("SELECT id, name, cin, settings_json FROM companies WHERE id = 'canary-yellow-logistics'")
+    .get() as { id: string; name: string; cin?: string; settings_json?: string } | undefined;
+  if (cyl) {
+    let settingsObj: Record<string, unknown> = {};
+    try {
+      settingsObj = JSON.parse(String(cyl.settings_json || '{}'));
+    } catch {
+      settingsObj = {};
+    }
+    const needsPolicyDefault = settingsObj.femaleFirstDropPolicy === undefined;
+    const needsNameUpdate = cyl.name === 'Canary Yellow Logistics';
+    const needsCinUpdate = !String(cyl.cin || '').trim();
+    if (needsPolicyDefault || needsNameUpdate || needsCinUpdate) {
+      if (needsPolicyDefault) settingsObj.femaleFirstDropPolicy = true;
+      if (!settingsObj.timezone) settingsObj.timezone = 'Asia/Kolkata';
+      db.prepare('UPDATE companies SET name = ?, cin = ?, settings_json = ?, updated_at = ? WHERE id = ?').run(
+        needsNameUpdate ? 'Canary Yellow Logistics Private Limited' : cyl.name,
+        needsCinUpdate ? 'U52293DL2023PTC414387' : String(cyl.cin),
+        JSON.stringify(settingsObj),
+        new Date().toISOString(),
+        'canary-yellow-logistics'
+      );
+    }
+  }
+
+  // Upgrade the default Canary Yellow office row ONLY if it still carries an earlier default address (never overwrite custom admin edits)
   const existingHq = db
     .prepare("SELECT id, name, address FROM offices WHERE id = 'off-mohali-hq' AND company_id = 'canary-yellow-logistics'")
     .get() as { id: string; name: string; address: string } | undefined;
 
-  if (existingHq && (existingHq.name === 'Mohali HQ' || existingHq.address.startsWith('Unit-203'))) {
+  if (
+    existingHq &&
+    (existingHq.name === 'Mohali HQ' ||
+      existingHq.address.startsWith('Unit-203') ||
+      existingHq.address.startsWith('Unit 203, 2nd Floor, Tower A, Bestech Business Towers, Sector 66,'))
+  ) {
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE offices SET
@@ -663,12 +712,12 @@ function runMigrations() {
         updated_at = ?
       WHERE id = 'off-mohali-hq' AND company_id = 'canary-yellow-logistics'
     `).run(
-      'Canary Yellow Logistics – Mohali Office',
-      'Unit 203, 2nd Floor, Tower A, Bestech Business Towers, Sector 66, Mohali, Punjab, India.',
-      'Bestech Business Towers',
-      'Unit 203, 2nd Floor, Tower A',
+      'Canary Yellow Logistics Private Limited – Mohali Office',
+      'Unit A-203, 2nd Floor, Tower A, Bestech Business Towers, Plot No. 1, Sector 66, SAS Nagar, Mohali, Punjab 160062, India.',
+      'Bestech Business Towers, Plot No. 1',
+      'Unit A-203, 2nd Floor, Tower A',
       'Sector 66',
-      'S.A.S. Nagar (Mohali)',
+      'SAS Nagar (Mohali)',
       'Bestech Business Tower, Sector 66 A, Mohali, Punjab, 160062, India',
       now,
       now
@@ -691,6 +740,7 @@ function mapCompany(r: Record<string, unknown>): Company {
   return {
     id: String(r.id),
     name: String(r.name),
+    cin: String(r.cin || ''),
     ownerUid: String(r.owner_uid),
     status: r.status as Company['status'],
     planId: String(r.plan_id),
@@ -703,7 +753,19 @@ function mapCompany(r: Record<string, unknown>): Company {
     optimizationsUsed: Number(r.optimizations_used || 0),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
-    settings,
+    settings: {
+      maxRideDurationMin: 60,
+      maxDetourRatio: 1.8,
+      defaultPickupWindowMin: 60,
+      routingProvider: 'osrm',
+      emailNotificationsEnabled: false,
+      whatsappNotificationsEnabled: false,
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
+      language: 'en',
+      femaleFirstDropPolicy: true,
+      ...(settings || {}),
+    },
   };
 }
 
@@ -832,6 +894,7 @@ function mapEmployee(r: Record<string, unknown>): EmployeeFull {
     pickupTime: String(r.pickup_time || ''),
     dropTime: String(r.drop_time || ''),
     gender: (String(r.gender || '') as EmployeeFull['gender']),
+    dropPriority: (String(r.drop_priority || 'auto') as EmployeeFull['dropPriority']),
     department: String(r.department || ''),
     specialInstructions: String(r.special_instructions || ''),
     deletedAt: r.deleted_at ? String(r.deleted_at) : undefined,
@@ -901,6 +964,10 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
         employeeId: String(s.employee_id),
         employeeCode: String(s.employee_code),
         employeeName: String(s.employee_name),
+        gender: (String(s.gender || '') as CabRoute['stops'][0]['gender']),
+        dropPriority: (String(s.drop_priority || 'unspecified') as CabRoute['stops'][0]['dropPriority']),
+        needsGenderReview: Boolean(s.needs_gender_review),
+        isLastDrop: Boolean(s.is_last_drop),
         locality: String(s.locality),
         originalAddress: s.original_address ? String(s.original_address) : undefined,
         phone: s.phone ? String(s.phone) : undefined,
@@ -940,14 +1007,32 @@ function mapRosterWithRoutes(r: Record<string, unknown>): Roster {
       })(),
       isManualOrder: Boolean(rt.is_manual_order),
       sequenceMethod: rt.sequence_method ? (String(rt.sequence_method) as CabRoute['sequenceMethod']) : undefined,
+      femaleCount: Number(rt.female_count || 0),
+      maleCount: Number(rt.male_count || 0),
+      unspecifiedGenderCount: Number(rt.unspecified_gender_count || 0),
+      femaleFirstApplied: Boolean(rt.female_first_applied),
+      hasPolicyViolation: Boolean(rt.has_policy_violation),
+      finalDropEmployeeName: rt.final_drop_employee_name ? String(rt.final_drop_employee_name) : undefined,
     };
   });
+
+  let policySummary: Roster['policySummary'];
+  try {
+    const parsedPs = JSON.parse(String(r.policy_summary_json || '{}'));
+    if (parsedPs && typeof parsedPs === 'object' && 'femaleFirstEnabled' in parsedPs) {
+      policySummary = parsedPs as Roster['policySummary'];
+    }
+  } catch {
+    policySummary = undefined;
+  }
 
   return {
     id: rosterId,
     rosterNumber: r.roster_number ? String(r.roster_number) : undefined,
     routingMode: (r.routing_mode ? String(r.routing_mode) : 'gps') as Roster['routingMode'],
     cabSelectionMode: (r.cab_capacity_mode ? String(r.cab_capacity_mode) : 'auto') as Roster['cabSelectionMode'],
+    femaleFirstPolicy: r.female_first_policy === undefined || r.female_first_policy === null ? true : Boolean(r.female_first_policy),
+    policySummary,
     companyId: String(r.company_id),
     officeId: String(r.office_id),
     officeName: String(r.office_name),
@@ -1058,16 +1143,29 @@ export function updateCompany(id: string, patch: Partial<Company>): Company | nu
   const next: Company = {
     ...existing,
     ...patch,
+    settings: {
+      maxRideDurationMin: patch.settings?.maxRideDurationMin ?? existing.settings?.maxRideDurationMin ?? 90,
+      maxDetourRatio: patch.settings?.maxDetourRatio ?? existing.settings?.maxDetourRatio ?? 1.8,
+      defaultPickupWindowMin: patch.settings?.defaultPickupWindowMin ?? existing.settings?.defaultPickupWindowMin ?? 30,
+      routingProvider: patch.settings?.routingProvider ?? existing.settings?.routingProvider ?? 'osrm',
+      emailNotificationsEnabled: patch.settings?.emailNotificationsEnabled ?? existing.settings?.emailNotificationsEnabled ?? true,
+      whatsappNotificationsEnabled: patch.settings?.whatsappNotificationsEnabled ?? existing.settings?.whatsappNotificationsEnabled ?? false,
+      currency: patch.settings?.currency ?? existing.settings?.currency ?? 'INR',
+      timezone: patch.settings?.timezone ?? existing.settings?.timezone ?? 'Asia/Kolkata',
+      language: patch.settings?.language ?? existing.settings?.language,
+      femaleFirstDropPolicy: patch.settings?.femaleFirstDropPolicy ?? existing.settings?.femaleFirstDropPolicy ?? true,
+    },
     id: existing.id,
     updatedAt: now,
   };
   db.prepare(`
     UPDATE companies SET
-      name = ?, status = ?, plan_id = ?, contact_person = ?, contact_number = ?, contact_email = ?,
+      name = ?, cin = ?, status = ?, plan_id = ?, contact_person = ?, contact_number = ?, contact_email = ?,
       country = ?, state = ?, city = ?, settings_json = ?, updated_at = ?
     WHERE id = ?
   `).run(
     next.name,
+    next.cin || '',
     next.status,
     next.planId,
     next.contactPerson || '',
@@ -1499,7 +1597,7 @@ export function upsertEmployeeDb(
           office_distance_provider = CASE WHEN ? = 1 THEN '' ELSE office_distance_provider END,
           office_distance_updated_at = CASE WHEN ? = 1 THEN NULL ELSE office_distance_updated_at END,
           office_id=?, shift_id=?, service_type=?, status=?,
-          pickup_time=?, drop_time=?, gender=?, department=?, special_instructions=?,
+          pickup_time=?, drop_time=?, gender=?, drop_priority=?, department=?, special_instructions=?,
           updated_at=?
         WHERE id=? AND company_id=?
       `).run(
@@ -1542,6 +1640,7 @@ export function upsertEmployeeDb(
         (emp.pickupTime || '').trim(),
         (emp.dropTime || '').trim(),
         (emp.gender || '').trim(),
+        (emp.dropPriority || 'auto').trim(),
         (emp.department || '').trim(),
         (emp.specialInstructions || '').trim(),
         now,
@@ -1575,9 +1674,9 @@ export function upsertEmployeeDb(
           lat, lng, geocode_status, verification_status, verification_reason, verification_confidence, geocode_precision,
           verification_provider, verified_display_name, verified_at,
           office_id, shift_id, service_type, status,
-          pickup_time, drop_time, gender, department, special_instructions,
+          pickup_time, drop_time, gender, drop_priority, department, special_instructions,
           created_at, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       `).run(
         id,
         companyId,
@@ -1614,6 +1713,7 @@ export function upsertEmployeeDb(
         (emp.pickupTime || '').trim(),
         (emp.dropTime || '').trim(),
         (emp.gender || '').trim(),
+        (emp.dropPriority || 'auto').trim(),
         (emp.department || '').trim(),
         (emp.specialInstructions || '').trim(),
         now,
@@ -2154,6 +2254,37 @@ export function bulkUpdateEmployeeShiftDb(companyId: string, ids: string[], shif
   return updated;
 }
 
+export function bulkUpdateEmployeeGenderDb(
+  companyId: string,
+  updates: Array<{ id: string; gender?: 'male' | 'female' | 'other' | ''; dropPriority?: 'auto' | 'female_first' | 'male_last' | 'unspecified' }>,
+  actorEmail = 'admin'
+): number {
+  if (!updates.length) return 0;
+  const now = new Date().toISOString();
+  let updated = 0;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const genderStmt = db.prepare('UPDATE employees SET gender = ?, updated_at = ? WHERE id = ? AND company_id = ?');
+    const prioStmt = db.prepare('UPDATE employees SET drop_priority = ?, updated_at = ? WHERE id = ? AND company_id = ?');
+    for (const u of updates) {
+      let touched = 0;
+      if (u.gender !== undefined) {
+        touched += Number(genderStmt.run(u.gender, now, u.id, companyId).changes);
+      }
+      if (u.dropPriority !== undefined) {
+        touched += Number(prioStmt.run(u.dropPriority, now, u.id, companyId).changes);
+      }
+      if (touched > 0) updated += 1;
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  logAudit(companyId, actorEmail, 'employee.gender_priority_updated', `${updated} employee(s)`);
+  return updated;
+}
+
 // --- Upload Sessions & OCR Records ---
 export function recordUploadedFileDb(params: {
   id: string;
@@ -2370,8 +2501,9 @@ export function saveRosterDb(roster: Roster): Roster {
         roster_date, trip_type, status, routing_provider, solver_engine,
         total_employees, assigned_employees, total_distance_km, total_duration_min,
         unassigned_json, constraints_json, weights_json, approved_by, locked_at, version_number,
-        roster_number, routing_mode, cab_capacity_mode, created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        roster_number, routing_mode, cab_capacity_mode, female_first_policy, policy_summary_json,
+        created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run(
       roster.id,
       roster.companyId,
@@ -2398,6 +2530,8 @@ export function saveRosterDb(roster: Roster): Roster {
       rosterNumber,
       roster.routingMode || 'gps',
       roster.cabSelectionMode || 'auto',
+      roster.femaleFirstPolicy === false ? 0 : 1,
+      JSON.stringify(roster.policySummary || {}),
       roster.createdAt || now,
       now
     );
@@ -2409,18 +2543,21 @@ export function saveRosterDb(roster: Roster): Roster {
         vendor_id, vendor_name, driver_id, driver_name, driver_phone, office_id, office_name, trip_type,
         total_distance_km, total_duration_min, office_arrival_time, office_arrival_date,
         utilization_percent, trip_status, geometry_json, geometry_source,
-        optimized_stop_ids_json, is_manual_order, sequence_method, sort_order
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        optimized_stop_ids_json, is_manual_order, sequence_method,
+        female_count, male_count, unspecified_gender_count, female_first_applied, has_policy_violation, final_drop_employee_name,
+        sort_order
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
 
     const stopStmt = db.prepare(`
       INSERT INTO route_stops (
         id, route_id, roster_id, company_id, sequence, employee_id, employee_code, employee_name,
+        gender, drop_priority, needs_gender_review, is_last_drop,
         locality, original_address, phone, locality_group, location_source,
         city, lat, lng, eta_time, eta_date, leg_distance_km, leg_duration_min,
         cumulative_ride_min, direct_distance_km, direct_duration_min, extra_detour_km, extra_detour_min,
         detour_ratio, pickup_status, mobile_masked
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
 
     const usedRouteIds = new Set<string>();
@@ -2470,6 +2607,12 @@ export function saveRosterDb(roster: Roster): Roster {
         JSON.stringify(rt.optimizedStopIds || rt.stops.map((s) => s.employeeId)),
         rt.isManualOrder ? 1 : 0,
         rt.sequenceMethod || '',
+        rt.femaleCount || 0,
+        rt.maleCount || 0,
+        rt.unspecifiedGenderCount || 0,
+        rt.femaleFirstApplied ? 1 : 0,
+        rt.hasPolicyViolation ? 1 : 0,
+        rt.finalDropEmployeeName || '',
         idx
       );
       rt.stops.forEach((s) => {
@@ -2483,6 +2626,10 @@ export function saveRosterDb(roster: Roster): Roster {
           s.employeeId,
           s.employeeCode,
           s.employeeName,
+          s.gender || '',
+          s.dropPriority || 'unspecified',
+          s.needsGenderReview ? 1 : 0,
+          s.isLastDrop ? 1 : 0,
           s.locality,
           s.originalAddress || '',
           s.phone || '',

@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Route as RouteIcon,
   Search,
+  ShieldCheck,
   Trash2,
   Undo2,
   UploadCloud,
@@ -32,7 +33,13 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/apiClient.ts';
-import { extractAddressLocation, getOriginalEmployeeAddress } from '../../lib/addressRouting.ts';
+import {
+  extractAddressLocation,
+  getOriginalEmployeeAddress,
+  resolveEmployeeDropPriority,
+  resolveStopDropPriority,
+} from '../../lib/addressRouting.ts';
+import { RouteSortingPanel } from '../RouteSortingPanel.tsx';
 import { formatTime12Hour } from '../../lib/i18n.ts';
 import { isStrictVerifiedStatus, resolveEmployeeVerificationStatus } from '../../lib/locationStatus.ts';
 import { CAB_TYPES, getKolkataTodayDate } from '../../lib/optimizer.ts';
@@ -49,7 +56,7 @@ import {
   getRouteModeLabel,
   getSequenceMethodLabel,
 } from '../../lib/exports.ts';
-import type { CabCategoryName, CabSelectionMode, EmployeeFull, Roster } from '../../lib/types.ts';
+import type { CabCategoryName, CabSelectionMode, EmployeeDropPriorityOverride, EmployeeFull, Roster, RouteSortMode } from '../../lib/types.ts';
 import { RouteMap } from '../RouteMap.tsx';
 
 type WizardStep = 1 | 2 | 3 | 4 | 5;
@@ -96,6 +103,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
     upsertEmployee,
     bulkAddEmployees,
     bulkUpdateEmployeeShift,
+    bulkUpdateEmployeeGender,
+    updateStopDropPriority,
+    sortRosterRoutes,
     setActiveRosterId,
     setView,
     showToast,
@@ -111,6 +121,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   const [shiftFilter, setShiftFilter] = useState<string>('all');
   const [cityFilter, setCityFilter] = useState<string>('all');
   const [serviceFilter, setServiceFilter] = useState<'all' | 'pickup' | 'drop' | 'both'>('all');
+  const [genderFilter, setGenderFilter] = useState<'all' | 'female' | 'male' | 'unspecified'>('all');
 
   // Optional Add / Import Drawer
   const [showImportDrawer, setShowImportDrawer] = useState(Boolean(initialInputTab === 'manual' || initialInputTab === 'spreadsheet'));
@@ -132,6 +143,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   const [tripType, setTripType] = useState<'pickup' | 'drop'>('pickup');
   const [cabSelectionMode, setCabSelectionMode] = useState<CabSelectionMode>('auto');
   const [strictShiftCheck, setStrictShiftCheck] = useState<boolean>(true);
+  const [femaleFirstPolicy, setFemaleFirstPolicy] = useState<boolean>(
+    activeCompany?.settings?.femaleFirstDropPolicy ?? true
+  );
   const preferredMaxGroupSize = cabSelectionMode === '4-seater' ? 4 : 6;
 
   // Step 3 — Generation options
@@ -167,6 +181,13 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
     proposedSplitSizes: number[];
   } | null>(null);
   const [changingCapRouteId, setChangingCapRouteId] = useState<string | null>(null);
+  const [sortBusyMode, setSortBusyMode] = useState<string | null>(null);
+  const [sortOverwriteConfirm, setSortOverwriteConfirm] = useState<{
+    mode: Exclude<RouteSortMode, 'manual'>;
+    routeId?: string;
+    message: string;
+    manualRouteNames: string[];
+  } | null>(null);
 
   // Sync default office/shift when loaded
   useEffect(() => {
@@ -216,13 +237,19 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       if (shiftFilter !== 'all' && shiftFilter !== 'unassigned' && e.shiftId !== shiftFilter) return false;
       if (cityFilter !== 'all' && (e.city || '').trim().toLowerCase() !== cityFilter.toLowerCase()) return false;
       if (serviceFilter !== 'all' && e.serviceType !== serviceFilter) return false;
+      if (genderFilter !== 'all') {
+        const dp = resolveEmployeeDropPriority(e);
+        if (genderFilter === 'female' && dp !== 'female_first') return false;
+        if (genderFilter === 'male' && dp !== 'male_last') return false;
+        if (genderFilter === 'unspecified' && dp !== 'unspecified') return false;
+      }
       if (q) {
         const hay = `${e.name} ${e.employeeCode} ${e.address?.addressLine || ''} ${e.locality || ''} ${e.city || ''} ${e.address?.mobile || ''}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
-  }, [activeEmployees, searchQuery, shiftFilter, cityFilter, serviceFilter]);
+  }, [activeEmployees, searchQuery, shiftFilter, cityFilter, serviceFilter, genderFilter]);
 
   const selectedEmployees = useMemo(
     () => activeEmployees.filter((e) => selectedIds.has(e.id)),
@@ -234,14 +261,21 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
     let addrEstimate = 0;
     let missingAddr = 0;
     let missingShift = 0;
+    let missingGender = 0;
+    let femaleCount = 0;
+    let maleCount = 0;
     for (const e of selectedEmployees) {
       const parsed = extractAddressLocation(e);
       if (parsed.matchBasis === 'insufficient_address') missingAddr += 1;
       else if (parsed.hasExactGps) exactGps += 1;
       else addrEstimate += 1;
       if (!e.shiftId) missingShift += 1;
+      const dp = resolveEmployeeDropPriority(e);
+      if (dp === 'female_first') femaleCount += 1;
+      else if (dp === 'male_last') maleCount += 1;
+      else missingGender += 1;
     }
-    return { exactGps, addrEstimate, missingAddr, missingShift };
+    return { exactGps, addrEstimate, missingAddr, missingShift, missingGender, femaleCount, maleCount };
   }, [selectedEmployees]);
 
   const toggleEmployee = (id: string) => {
@@ -421,6 +455,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           preferredMaxGroupSize,
           strictShiftCheck,
           useGpsWhenAvailable,
+          femaleFirstPolicy,
           saveDraft: true,
         }),
       });
@@ -501,6 +536,33 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       showToast(err instanceof Error ? err.message : 'Recalculate failed.', 'error');
     } finally {
       setRecalcRouteId(null);
+    }
+  };
+
+  const handleSortRoutes = async (
+    mode: Exclude<RouteSortMode, 'manual'>,
+    routeId?: string,
+    force = false
+  ) => {
+    if (!activeRoster || sortBusyMode) return;
+    setSortBusyMode(mode);
+    try {
+      if (!force) pushUndoSnapshot();
+      const res = await sortRosterRoutes(activeRoster.id, mode, routeId, force);
+      if (res.requiresConfirmOverwrite) {
+        setSortOverwriteConfirm({
+          mode,
+          routeId,
+          message: res.message || 'Some routes have manual stop edits. Re-sorting will overwrite them.',
+          manualRouteNames: res.manualRouteNames || [],
+        });
+      } else {
+        setSortOverwriteConfirm(null);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sorting failed.', 'error');
+    } finally {
+      setSortBusyMode(null);
     }
   };
 
@@ -743,7 +805,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           )}
 
           {/* Filters */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
@@ -784,6 +846,16 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <option value="drop">Drop</option>
               <option value="both">Both</option>
             </select>
+            <select
+              value={genderFilter}
+              onChange={(e) => setGenderFilter(e.target.value as 'all' | 'female' | 'male' | 'unspecified')}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+            >
+              <option value="all">All Gender / Priority</option>
+              <option value="female">Female (Drop First)</option>
+              <option value="male">Male (Drop Last)</option>
+              <option value="unspecified">Missing Gender</option>
+            </select>
           </div>
 
           {/* Employee Table */}
@@ -811,8 +883,8 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   <th className="px-3 py-2 font-semibold">Employee</th>
                   <th className="px-3 py-2 font-semibold">Residential Address (Original)</th>
                   <th className="px-3 py-2 font-semibold">City</th>
+                  <th className="px-3 py-2 font-semibold">Gender</th>
                   <th className="px-3 py-2 font-semibold">Shift</th>
-                  <th className="px-3 py-2 font-semibold">Service</th>
                   <th className="px-3 py-2 font-semibold">Location Basis</th>
                 </tr>
               </thead>
@@ -851,6 +923,29 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                       <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{emp.city || '-'}</td>
                       <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                         <select
+                          aria-label={`Gender for ${emp.name}`}
+                          value={emp.gender || ''}
+                          onChange={(e) => {
+                            void bulkUpdateEmployeeGender([
+                              { id: emp.id, gender: e.target.value as EmployeeFull['gender'], dropPriority: 'auto' },
+                            ]);
+                          }}
+                          className={`rounded border px-1.5 py-1 text-[11px] bg-white ${
+                            !emp.gender && (!emp.dropPriority || emp.dropPriority === 'auto')
+                              ? 'border-amber-300 text-amber-800'
+                              : emp.gender === 'female'
+                              ? 'border-pink-200 text-pink-800'
+                              : 'border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <option value="">Unspecified</option>
+                          <option value="female">Female</option>
+                          <option value="male">Male</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </td>
+                      <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                        <select
                           value={emp.shiftId || ''}
                           onChange={(e) => void handleAssignMissingShiftInline(emp.id, e.target.value)}
                           className={`rounded border px-2 py-1 text-[11px] bg-white ${
@@ -863,15 +958,10 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                           ))}
                         </select>
                       </td>
-                      <td className="px-3 py-2.5">
-                        <span className="capitalize text-slate-700">{emp.serviceType}</span>
-                      </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <span
-                          className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                            hasGps
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-amber-200 bg-amber-50 text-amber-800'
+                          className={`text-[11px] font-medium ${
+                            hasGps ? 'text-emerald-700' : 'text-slate-600'
                           }`}
                         >
                           {hasGps ? 'GPS Available' : 'Address-based'}
@@ -1059,20 +1149,40 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             </div>
           </div>
 
-          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              checked={strictShiftCheck}
-              onChange={(e) => setStrictShiftCheck(e.target.checked)}
-              className="mt-0.5"
-            />
-            <div>
-              <div className="font-semibold text-[#0B1F3A]">Strictly separate employees assigned to a different shift</div>
-              <div className="text-slate-500">
-                When enabled, employees assigned to another shift stay in Unassigned instead of joining {selectedShift?.name || 'this shift'}.
+          <div className="space-y-2.5">
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={strictShiftCheck}
+                onChange={(e) => setStrictShiftCheck(e.target.checked)}
+                className="mt-0.5"
+              />
+              <div>
+                <div className="font-semibold text-[#0B1F3A]">Strictly separate employees assigned to a different shift</div>
+                <div className="text-slate-500">
+                  When enabled, employees assigned to another shift stay in Unassigned instead of joining {selectedShift?.name || 'this shift'}.
+                </div>
               </div>
-            </div>
-          </label>
+            </label>
+
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={femaleFirstPolicy}
+                onChange={(e) => setFemaleFirstPolicy(e.target.checked)}
+                className="mt-0.5"
+              />
+              <div>
+                <div className="flex items-center gap-1.5 font-semibold text-[#0B1F3A]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  Apply Female-First, Male-Last Drop Policy
+                </div>
+                <div className="text-slate-500">
+                  On drop trips, every vehicle drops all female employees before male employees and keeps a male employee as the final stop whenever any male is assigned. Missing gender is never guessed from names.
+                </div>
+              </div>
+            </label>
+          </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
             <button
@@ -1148,8 +1258,25 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   : 'Automatic (1–4→4S, 5–6→6S, 7–8→split 4S, 9–12→split)'}
               </div>
               <div><strong>Shift Separation:</strong> {strictShiftCheck ? 'Strict (different shifts excluded)' : 'Flexible'}</div>
+              <div>
+                <strong>Drop Safety Policy:</strong>{' '}
+                {tripType === 'drop'
+                  ? femaleFirstPolicy
+                    ? 'Female-First, Male-Last Enabled'
+                    : 'Standard Optimized Order'
+                  : 'Pickup (optimized independently)'}
+              </div>
             </div>
           </div>
+
+          {tripType === 'drop' && femaleFirstPolicy && readinessPreview.missingGender > 0 && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <strong>{readinessPreview.missingGender} selected employee(s) have unspecified gender</strong> ({readinessPreview.femaleCount} Female, {readinessPreview.maleCount} Male confirmed). Generation is <strong>not blocked</strong>; SmartCab never guesses gender from names and places unspecified riders in the <em>Review Needed</em> section for your confirmation.
+              </div>
+            </div>
+          )}
 
           <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-3.5 text-xs cursor-pointer">
             <input
@@ -1250,6 +1377,21 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               </button>
             </div>
           </div>
+
+          {/* Route Sorting Panel */}
+          <RouteSortingPanel
+            tripType={activeRoster.tripType}
+            femaleFirstEnabled={activeRoster.femaleFirstPolicy !== false}
+            disabled={activeRoster.status !== 'draft'}
+            busyMode={sortBusyMode}
+            onSort={(mode) => void handleSortRoutes(mode)}
+            overwriteConfirm={sortOverwriteConfirm}
+            onConfirmOverwrite={() => {
+              if (!sortOverwriteConfirm) return;
+              void handleSortRoutes(sortOverwriteConfirm.mode, sortOverwriteConfirm.routeId, true);
+            }}
+            onCancelOverwrite={() => setSortOverwriteConfirm(null)}
+          />
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Editable Route Cards */}
@@ -1364,6 +1506,12 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                         Over capacity ({rt.stops.length}/{rt.capacity}). Upgrade to 6-Seater or drag a stop to another route.
                       </div>
                     )}
+                    {rt.tripType === 'drop' && rt.hasPolicyViolation && (
+                      <div className="mt-2 flex items-center gap-1.5 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        Drop order violates Female-First, Male-Last policy. Click Gender Priority or Optimized Road to fix.
+                      </div>
+                    )}
 
                     {/* Quick 4/6-Seater Switcher + Recalculate / Restore Controls */}
                     {activeRoster.status === 'draft' && (
@@ -1463,86 +1611,127 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                       </div>
                     </div>
 
-                    {/* Stops List with Drag & Drop (Intra-route reorder + Cross-route move) */}
+                    {/* Stops List with Drag & Drop + Drop Group Sections */}
                     <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
                       {rt.stops.map((s, idx) => {
                         const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
                         const stopKey = `${rt.id}:${s.employeeId}`;
                         const isStopDropTarget = dropTargetStopKey === stopKey;
+                        const isDrop = rt.tripType === 'drop';
+                        const dp = resolveStopDropPriority(s);
+                        const prevDp = idx > 0 ? resolveStopDropPriority(rt.stops[idx - 1]) : null;
+                        const showGroupHeader = isDrop && dp !== prevDp;
+                        const isLast = isDrop && (s.isLastDrop || idx === rt.stops.length - 1);
                         return (
-                          <div
-                            key={s.employeeId}
-                            draggable={activeRoster.status === 'draft'}
-                            onDragStart={() => setDragState({ employeeId: s.employeeId, fromRouteId: rt.id })}
-                            onDragOver={(ev) => {
-                              if (activeRoster.status !== 'draft' || !dragState) return;
-                              if (dragState.fromRouteId === rt.id && dragState.employeeId !== s.employeeId) {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                                setDropTargetStopKey(stopKey);
-                              }
-                            }}
-                            onDragLeave={() => {
-                              if (dropTargetStopKey === stopKey) setDropTargetStopKey(null);
-                            }}
-                            onDrop={(ev) => {
-                              if (
-                                activeRoster.status === 'draft' &&
-                                dragState &&
-                                dragState.fromRouteId === rt.id &&
-                                dragState.employeeId !== s.employeeId
-                              ) {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                                pushUndoSnapshot();
-                                moveStopToPositionInRoute(activeRoster.id, rt.id, dragState.employeeId, s.employeeId);
-                                setDragState(null);
-                                setDropTargetStopKey(null);
-                              }
-                            }}
-                            onDragEnd={() => {
-                              setDragState(null);
-                              setDropTargetRouteId(null);
-                              setDropTargetStopKey(null);
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            className={`flex items-start justify-between gap-2 py-2.5 text-xs ${
-                              isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
-                            } ${
-                              activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing hover:bg-slate-50/80' : ''
-                            }`}
-                          >
-                            <div className="flex items-start gap-2 min-w-0">
-                              {activeRoster.status === 'draft' && (
-                                <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
-                              )}
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
-                                  <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
-                                  <span>{s.employeeName}</span>
-                                  <span className="text-[11px] font-normal text-slate-500">
-                                    {s.phone || s.mobileMasked || ''}
-                                  </span>
-                                  <span
-                                    className={`rounded border px-1 py-0 text-[9px] font-semibold ${
-                                      isEst
-                                        ? 'border-amber-200 bg-amber-50 text-amber-800'
-                                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                    }`}
-                                  >
-                                    {isEst ? 'Address-based' : 'GPS'}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 text-[11px] text-slate-600 break-words">
-                                  {s.originalAddress || `${s.locality}, ${s.city}`}
-                                </div>
-                                {!isEst && s.directDistanceKm !== undefined && (
-                                  <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                                    Home→Office: {s.directDistanceKm} km · {s.directDurationMin} min
-                                  </div>
-                                )}
+                          <React.Fragment key={s.employeeId}>
+                            {showGroupHeader && (
+                              <div
+                                className={`px-2 py-1 text-[10px] font-bold tracking-wider ${
+                                  dp === 'female_first'
+                                    ? 'bg-pink-50 text-pink-900'
+                                    : dp === 'male_last'
+                                    ? 'bg-slate-100 text-[#0B1F3A]'
+                                    : 'bg-amber-50 text-amber-900'
+                                }`}
+                              >
+                                {dp === 'female_first'
+                                  ? 'FEMALE EMPLOYEE DROPS'
+                                  : dp === 'male_last'
+                                  ? 'MALE EMPLOYEE DROPS'
+                                  : 'GENDER REVIEW NEEDED (UNSPECIFIED)'}
                               </div>
-                            </div>
+                            )}
+                            <div
+                              draggable={activeRoster.status === 'draft'}
+                              onDragStart={() => setDragState({ employeeId: s.employeeId, fromRouteId: rt.id })}
+                              onDragOver={(ev) => {
+                                if (activeRoster.status !== 'draft' || !dragState) return;
+                                if (dragState.fromRouteId === rt.id && dragState.employeeId !== s.employeeId) {
+                                  ev.preventDefault();
+                                  ev.stopPropagation();
+                                  setDropTargetStopKey(stopKey);
+                                }
+                              }}
+                              onDragLeave={() => {
+                                if (dropTargetStopKey === stopKey) setDropTargetStopKey(null);
+                              }}
+                              onDrop={(ev) => {
+                                if (
+                                  activeRoster.status === 'draft' &&
+                                  dragState &&
+                                  dragState.fromRouteId === rt.id &&
+                                  dragState.employeeId !== s.employeeId
+                                ) {
+                                  ev.preventDefault();
+                                  ev.stopPropagation();
+                                  pushUndoSnapshot();
+                                  moveStopToPositionInRoute(activeRoster.id, rt.id, dragState.employeeId, s.employeeId);
+                                  setDragState(null);
+                                  setDropTargetStopKey(null);
+                                }
+                              }}
+                              onDragEnd={() => {
+                                setDragState(null);
+                                setDropTargetRouteId(null);
+                                setDropTargetStopKey(null);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className={`flex items-start justify-between gap-2 py-2.5 text-xs ${
+                                isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
+                              } ${
+                                activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing hover:bg-slate-50/80' : ''
+                              }`}
+                            >
+                              <div className="flex items-start gap-2 min-w-0">
+                                {activeRoster.status === 'draft' && (
+                                  <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
+                                    <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
+                                    <span>{s.employeeName}</span>
+                                    {isLast && (
+                                      <span className="rounded bg-[#0B1F3A] px-1.5 py-0 text-[9px] font-bold text-[#F5C518]">
+                                        LAST DROP
+                                      </span>
+                                    )}
+                                    <span className="text-[11px] font-normal text-slate-500">
+                                      {s.phone || s.mobileMasked || ''}
+                                    </span>
+                                    {isDrop && activeRoster.status === 'draft' && (
+                                      <select
+                                        aria-label={`Gender for ${s.employeeName}`}
+                                        value={s.gender || ''}
+                                        onChange={(e) => {
+                                          void updateStopDropPriority(
+                                            activeRoster.id,
+                                            rt.id,
+                                            s.employeeId,
+                                            e.target.value as EmployeeFull['gender'],
+                                            'auto' as EmployeeDropPriorityOverride
+                                          );
+                                        }}
+                                        className="rounded border border-slate-200 bg-white px-1 py-0 text-[10px] font-medium text-slate-700"
+                                      >
+                                        <option value="">Review</option>
+                                        <option value="female">Female</option>
+                                        <option value="male">Male</option>
+                                      </select>
+                                    )}
+                                    <span className="text-[10px] font-normal text-slate-400">
+                                      {isEst ? 'Address-based' : 'GPS'}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-slate-600 break-words">
+                                    {s.originalAddress || `${s.locality}, ${s.city}`}
+                                  </div>
+                                  {!isEst && s.directDistanceKm !== undefined && (
+                                    <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                                      Home→Office: {s.directDistanceKm} km · {s.directDurationMin} min
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
 
                             {activeRoster.status === 'draft' && (
                               <div className="flex shrink-0 items-center gap-1">
@@ -1596,6 +1785,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                               </div>
                             )}
                           </div>
+                          </React.Fragment>
                         );
                       })}
                     </div>
@@ -1790,7 +1980,12 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Excel Roster (Vehicle-wise)
               </button>
               <button
-                onClick={() => exportCabWiseRosterPdf(activeRoster, activeCompany?.name || 'SmartCab')}
+                onClick={() =>
+                  exportCabWiseRosterPdf(activeRoster, activeCompany?.name || 'SmartCab', {
+                    cin: activeCompany?.cin,
+                    officeAddress: selectedOffice?.address,
+                  })
+                }
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> PDF Cab-wise Roster
@@ -1822,35 +2017,78 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             </div>
           </div>
 
-          {/* Printable Vehicle-Wise Breakdown */}
+          {/* Printable Driver-Ready Vehicle-Wise Breakdown */}
           <div className="space-y-3 border-t border-slate-100 pt-4">
-            <div className="text-xs font-bold text-[#0B1F3A]">Vehicle-wise Assignment Summary</div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {activeRoster.routes.map((rt) => (
-                <div key={rt.id} className="rounded-lg border border-slate-200 p-3.5 text-xs">
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                    <div className="font-bold text-[#0B1F3A]">{rt.routeName || rt.routeLabel}</div>
-                    <span className="font-mono text-[11px] font-semibold text-slate-600">
-                      {rt.recommendedCabType || rt.vehicleType} · {rt.stops.length}/{rt.capacity}
-                    </span>
+            <div className="text-xs font-bold text-[#0B1F3A]">Driver-Ready Vehicle-Wise Roster</div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {activeRoster.routes.map((rt, rIdx) => {
+                const sortedStops = [...rt.stops].sort((a, b) => a.sequence - b.sequence);
+                const isDrop = activeRoster.tripType === 'drop';
+                return (
+                  <div key={rt.id} className="rounded-lg border border-slate-200 bg-white p-4 text-xs">
+                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
+                      <div>
+                        <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          VEHICLE {String(rIdx + 1).padStart(2, '0')} — {getCabSeatBadge(rt.capacity).toUpperCase()}
+                        </div>
+                        <div className="font-bold text-[#0B1F3A]">{rt.routeName || rt.routeLabel}</div>
+                      </div>
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-600">
+                        {sortedStops.length}/{rt.capacity} pax
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-[11px] text-slate-500">
+                      Reg: {rt.vehicleNumber || 'Pending'} · Driver: {rt.driverName || 'Pending'}
+                    </div>
+                    <div className="mt-0.5 text-[11px] font-medium text-[#0B1F3A]/85">
+                      {isDrop
+                        ? `Starting point: ${selectedOffice?.address || rt.officeName}`
+                        : `Final destination: ${selectedOffice?.address || rt.officeName}`}
+                    </div>
+                    <div className="mt-2.5 space-y-1.5">
+                      {sortedStops.map((s, sIdx) => {
+                        const dp = resolveStopDropPriority(s);
+                        const prevDp = sIdx > 0 ? resolveStopDropPriority(sortedStops[sIdx - 1]) : null;
+                        const showHdr = isDrop && dp !== prevDp;
+                        const isLast = isDrop && (s.isLastDrop || sIdx === sortedStops.length - 1);
+                        return (
+                          <React.Fragment key={s.employeeId}>
+                            {showHdr && (
+                              <div
+                                className={`mt-2 px-2 py-0.5 text-[10px] font-bold tracking-wider ${
+                                  dp === 'female_first'
+                                    ? 'bg-pink-50 text-pink-900'
+                                    : dp === 'male_last'
+                                    ? 'bg-slate-100 text-[#0B1F3A]'
+                                    : 'bg-amber-50 text-amber-900'
+                                }`}
+                              >
+                                {dp === 'female_first'
+                                  ? 'FEMALE DROPS'
+                                  : dp === 'male_last'
+                                  ? 'MALE DROPS'
+                                  : 'REVIEW NEEDED'}
+                              </div>
+                            )}
+                            <div className="flex items-start justify-between gap-2 text-slate-700">
+                              <div>
+                                <span className="font-mono font-semibold text-[#0B1F3A] mr-1.5">{s.sequence}.</span>
+                                <span className="font-semibold text-[#0B1F3A]">{s.employeeName}</span>
+                                <span className="text-slate-500"> — {s.originalAddress || `${s.locality}, ${s.city}`}</span>
+                              </div>
+                              {isLast && (
+                                <span className="shrink-0 rounded bg-[#0B1F3A] px-1.5 py-0.5 text-[9px] font-bold text-[#F5C518]">
+                                  LAST DROP
+                                </span>
+                              )}
+                            </div>
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="mt-1 text-[11px] text-slate-500">
-                    {getCabSeatBadge(rt.capacity)} · Vehicle: {rt.vehicleNumber || 'Pending Assignment'} · Driver: {rt.driverName || 'Pending Assignment'}
-                  </div>
-                  <div className="mt-0.5 text-[11px] font-medium text-[#0B1F3A]/80">
-                    {activeRoster.tripType === 'pickup' ? `Final destination: ${rt.officeName}` : `Starting point: ${rt.officeName}`}
-                  </div>
-                  <ol className="mt-2 space-y-1.5 list-decimal list-inside">
-                    {[...rt.stops].sort((a, b) => a.sequence - b.sequence).map((s) => (
-                      <li key={s.employeeId} className="text-slate-700">
-                        <span className="font-semibold text-[#0B1F3A]">{s.employeeName}</span>
-                        {s.phone ? <span className="text-slate-500"> ({s.phone})</span> : null}
-                        <span className="text-slate-500"> — {s.originalAddress || `${s.locality}, ${s.city}`}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

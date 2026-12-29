@@ -38,11 +38,13 @@ export interface CompanySettings {
   currency: string;
   timezone: string;
   language?: 'en' | 'hi';
+  femaleFirstDropPolicy?: boolean;
 }
 
 export interface Company {
   id: string;
   name: string;
+  cin?: string;
   ownerUid: string;
   status: 'active' | 'pending' | 'suspended';
   planId: string;
@@ -136,6 +138,7 @@ export interface Employee {
   pickupTime?: string;
   dropTime?: string;
   gender?: 'male' | 'female' | 'other' | '';
+  dropPriority?: EmployeeDropPriorityOverride;
   department?: string;
   specialInstructions?: string;
   deletedAt?: string;
@@ -223,11 +226,19 @@ export interface Driver {
 
 export type StopPickupStatus = 'pending' | 'reached_pickup' | 'picked_up' | 'no_show' | 'dropped';
 
+export type DropPriorityGroup = 'female_first' | 'male_last' | 'unspecified';
+export type EmployeeDropPriorityOverride = 'auto' | 'female_first' | 'male_last' | 'unspecified';
+export type RouteSortMode = 'optimized' | 'locality' | 'direction' | 'gender_priority' | 'shift' | 'manual';
+
 export interface RouteStop {
   sequence: number;
   employeeId: string;
   employeeCode: string;
   employeeName: string;
+  gender?: 'male' | 'female' | 'other' | '';
+  dropPriority?: DropPriorityGroup;
+  needsGenderReview?: boolean;
+  isLastDrop?: boolean;
   locality: string;
   originalAddress?: string;
   phone?: string;
@@ -254,7 +265,13 @@ export type CabCategoryName = 'Sedan' | 'SUV' | 'Tempo Traveller';
 export type CabSelectionMode = '4-seater' | '6-seater' | 'auto';
 export type CabAssignmentMode = 'fleet_vehicle' | 'cab_type_only' | 'unassigned';
 export type RoutePlanningMode = 'gps' | 'address_provisional' | 'hybrid' | 'manual';
-export type RouteSequenceMethod = 'osrm_exact_tsp' | 'locality_pickup' | 'locality_drop' | 'manual';
+export type RouteSequenceMethod =
+  | 'osrm_exact_tsp'
+  | 'osrm_female_first_tsp'
+  | 'locality_pickup'
+  | 'locality_drop'
+  | 'locality_drop_female_first'
+  | 'manual';
 
 export interface CabRoute {
   id: string;
@@ -291,6 +308,12 @@ export interface CabRoute {
   optimizedStopIds?: string[];
   isManualOrder?: boolean;
   sequenceMethod?: RouteSequenceMethod;
+  femaleCount?: number;
+  maleCount?: number;
+  unspecifiedGenderCount?: number;
+  femaleFirstApplied?: boolean;
+  hasPolicyViolation?: boolean;
+  finalDropEmployeeName?: string;
 }
 
 export interface UnassignedEmployee {
@@ -348,11 +371,24 @@ export interface RosterAlternative {
   unassigned: UnassignedEmployee[];
 }
 
+export interface DropPolicySummary {
+  femaleFirstEnabled: boolean;
+  compliantRoutes: number;
+  violationRoutes: number;
+  missingGenderCount: number;
+  maleFinalDropVerifiedRoutes: number;
+  femaleOnlyRoutes: number;
+  maleOnlyRoutes: number;
+  mixedRoutes: number;
+}
+
 export interface Roster {
   id: string;
   rosterNumber?: string;
   routingMode?: RoutePlanningMode;
   cabSelectionMode?: CabSelectionMode;
+  femaleFirstPolicy?: boolean;
+  policySummary?: DropPolicySummary;
   companyId: string;
   officeId: string;
   officeName: string;

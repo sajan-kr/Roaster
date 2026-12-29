@@ -112,21 +112,56 @@ export const RouteMap: React.FC<RouteMapProps> = ({
           line.addTo(group);
         }
 
-        for (const stop of route.stops) {
+        for (let sIdx = 0; sIdx < route.stops.length; sIdx++) {
+          const stop = route.stops[sIdx];
           if (typeof stop.lat !== 'number' || typeof stop.lng !== 'number' || !Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) {
             continue;
           }
           bounds.push([stop.lat, stop.lng]);
+          const isDrop = route.tripType === 'drop';
+          const isLast = isDrop && (stop.isLastDrop || sIdx === route.stops.length - 1);
+          const dp =
+            stop.dropPriority ||
+            (stop.gender === 'female' ? 'female_first' : stop.gender === 'male' ? 'male_last' : 'unspecified');
+          const borderColor = isDrop
+            ? dp === 'female_first'
+              ? '#BE185D'
+              : dp === 'male_last'
+              ? '#0F172A'
+              : '#B45309'
+            : '#FFFFFF';
+          const bgFill = isDrop
+            ? dp === 'female_first'
+              ? '#9D174D'
+              : dp === 'male_last'
+              ? '#0B1F3A'
+              : '#D97706'
+            : route.color;
+          const size = selectedRouteId === route.id ? 26 : 22;
+          const lastBadge = isLast
+            ? `<span style="position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:#0B1F3A;color:#F5C518;border:1px solid #F5C518;font-size:8px;font-weight:800;padding:0 4px;border-radius:3px;white-space:nowrap;">LAST</span>`
+            : '';
           const stopIcon = L.divIcon({
             className: 'smartcab-marker-icon',
-            html: `<div style="background:${route.color};color:#fff;border:2px solid #fff;width:${selectedRouteId === route.id ? 26 : 22}px;height:${selectedRouteId === route.id ? 26 : 22}px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;opacity:${opacity};box-shadow:0 1px 5px rgba(0,0,0,0.3);">${stop.sequence}</div>`,
-            iconSize: [24, 24],
-            iconAnchor: [12, 12],
+            html: `<div style="position:relative;background:${bgFill};color:#fff;border:2px solid ${borderColor};width:${size}px;height:${size}px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;opacity:${opacity};box-shadow:0 1px 5px rgba(0,0,0,0.3);">${lastBadge}${stop.sequence}</div>`,
+            iconSize: [size, size],
+            iconAnchor: [size / 2, size / 2],
           });
           const marker = L.marker([stop.lat, stop.lng], { icon: stopIcon });
           marker.on('click', () => onSelectRoute?.(route.id));
+          const groupLabel = isDrop
+            ? dp === 'female_first'
+              ? 'Female Drop'
+              : dp === 'male_last'
+              ? isLast
+                ? 'Male Drop · LAST DROP'
+                : 'Male Drop'
+              : 'Gender Review Needed'
+            : 'Pickup';
+          const escapeText = (val: string) =>
+            String(val || '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch));
           marker.bindPopup(
-            `<div style="font-size:12px;line-height:1.4;"><strong>${route.routeLabel} Stop #${stop.sequence}</strong><br/>${stop.employeeName} (${stop.employeeCode})<br/>${stop.originalAddress || `${stop.locality}, ${stop.city}`}<br/>ETA: <strong>${stop.etaDate} ${stop.etaTime}</strong></div>`
+            `<div style="font-size:12px;line-height:1.45;"><strong>${escapeText(route.routeLabel)} Stop #${stop.sequence}</strong> · <span style="color:${borderColor === '#FFFFFF' ? '#475569' : borderColor};font-weight:600;">${groupLabel}</span><br/>${escapeText(stop.employeeName)} (${escapeText(stop.employeeCode)})<br/>${escapeText(stop.originalAddress || `${stop.locality}, ${stop.city}`)}<br/>ETA: <strong>${escapeText(stop.etaDate)} ${escapeText(stop.etaTime)}</strong></div>`
           );
           marker.addTo(group);
         }

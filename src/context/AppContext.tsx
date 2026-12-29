@@ -12,6 +12,11 @@ import {
 import { SUBSCRIPTION_PLANS } from '../lib/demoData.ts';
 import { TRANSLATIONS, type AppLanguage, type TranslationMap } from '../lib/i18n.ts';
 import { apiFetch as clientApiFetch, apiUrl } from '../lib/apiClient.ts';
+import {
+  computeRosterPolicySummary,
+  computeRouteDropPolicyMeta,
+  resolveEmployeeDropPriority,
+} from '../lib/addressRouting.ts';
 import type {
   AppNotification,
   AppView,
@@ -21,10 +26,12 @@ import type {
   Complaint,
   DocumentUploadRecord,
   Driver,
+  EmployeeDropPriorityOverride,
   EmployeeFull,
   IntegrationStatus,
   Office,
   Roster,
+  RouteSortMode,
   Shift,
   SubscriptionPlan,
   SupportRequest,
@@ -151,6 +158,9 @@ interface AppContextValue {
   deleteEmployee: (id: string) => Promise<boolean>;
   restoreEmployee: (id: string) => Promise<boolean>;
   bulkUpdateEmployeeShift: (ids: string[], shiftId: string) => Promise<void>;
+  bulkUpdateEmployeeGender: (
+    updates: Array<{ id: string; gender?: EmployeeFull['gender']; dropPriority?: EmployeeDropPriorityOverride }>
+  ) => Promise<number>;
 
   saveRoster: (r: Roster) => Promise<Roster>;
   deleteRoster: (id: string) => Promise<boolean>;
@@ -166,6 +176,24 @@ interface AppContextValue {
   reorderStopInRoute: (rosterId: string, routeId: string, employeeId: string, direction: 'up' | 'down') => void;
   moveStopToPositionInRoute: (rosterId: string, routeId: string, draggedEmployeeId: string, targetEmployeeId: string) => void;
   restoreOptimizedOrder: (rosterId: string, routeId: string) => void;
+  updateStopDropPriority: (
+    rosterId: string,
+    routeId: string,
+    employeeId: string,
+    gender: EmployeeFull['gender'],
+    dropPriority?: EmployeeDropPriorityOverride
+  ) => Promise<void>;
+  sortRosterRoutes: (
+    rosterId: string,
+    sortMode: Exclude<RouteSortMode, 'manual'>,
+    routeId?: string,
+    force?: boolean
+  ) => Promise<{
+    requiresConfirmOverwrite?: boolean;
+    message?: string;
+    manualRouteNames?: string[];
+    roster?: Roster;
+  }>;
   recalculateRouteSequence: (
     rosterId: string,
     routeId?: string,
@@ -1089,12 +1117,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 reasonMessage: `Manually removed from ${rt.routeLabel}.`,
               },
             ];
+        const policyEnabled = r.femaleFirstPolicy !== false;
+        const policySummary = computeRosterPolicySummary(
+          nextRoutes.map((rt) => ({ ...rt, stops: [...rt.stops] })),
+          policyEnabled
+        );
+        const enrichedRoutes = nextRoutes.map((rt) => {
+          const clone = { ...rt, stops: rt.stops.map((s) => ({ ...s })) };
+          computeRouteDropPolicyMeta(clone, policyEnabled);
+          return clone;
+        });
         const updated: Roster = {
           ...r,
           routingMode: 'manual',
-          routes: nextRoutes,
+          routes: enrichedRoutes,
+          policySummary,
           unassigned,
-          assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
+          assignedEmployees: enrichedRoutes.reduce((acc, x) => acc + x.stops.length, 0),
           updatedAt: new Date().toISOString(),
         };
         persistRosterUpdate(updated);
@@ -1151,23 +1190,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           detourRatio: hasCoords ? 1 : 0,
           pickupStatus: 'pending' as const,
           mobileMasked: phone.replace(/\D/g, '').length >= 4 ? `••••${phone.replace(/\D/g, '').slice(-4)}` : phone,
+          gender: emp.gender,
+          dropPriority: resolveEmployeeDropPriority(emp),
+          needsGenderReview: resolveEmployeeDropPriority(emp) === 'unspecified',
         };
+        const policyEnabled = r.femaleFirstPolicy !== false;
         const nextRoutes = r.routes.map((x) => {
           if (x.id !== routeId) return x;
           const stops = [...x.stops, newStop];
-          return {
+          const clone = {
             ...x,
             routingMode: 'manual' as const,
             isManualOrder: true,
             sequenceMethod: 'manual' as const,
-            stops,
+            stops: stops.map((s) => ({ ...s })),
             utilizationPercent: Math.round((stops.length / Math.max(1, x.capacity)) * 100),
           };
+          computeRouteDropPolicyMeta(clone, policyEnabled);
+          return clone;
         });
         const updated: Roster = {
           ...r,
           routingMode: 'manual',
           routes: nextRoutes,
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
           unassigned: r.unassigned.filter((u) => u.employeeId !== employeeId),
           assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
           updatedAt: new Date().toISOString(),
@@ -1195,9 +1241,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           reasonMessage: `Route ${rt.routeLabel} was deleted.`,
         }));
         const existingUnIds = new Set(r.unassigned.map((u) => u.employeeId));
+        const policyEnabled = r.femaleFirstPolicy !== false;
         const updated: Roster = {
           ...r,
           routes: nextRoutes,
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
           unassigned: [...r.unassigned, ...movedToUn.filter((u) => !existingUnIds.has(u.employeeId))],
           assignedEmployees: nextRoutes.reduce((acc, x) => acc + x.stops.length, 0),
           totalDistanceKm: Number(nextRoutes.reduce((acc, x) => acc + x.totalDistanceKm, 0).toFixed(2)),
@@ -1230,39 +1278,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         const stop = fromRt.stops.find((s) => s.employeeId === employeeId);
         if (!stop) return r;
+        const policyEnabled = r.femaleFirstPolicy !== false;
+        const nextRoutes = r.routes
+          .map((rt) => {
+            if (rt.id === fromRouteId) {
+              const stops = rt.stops
+                .filter((s) => s.employeeId !== employeeId)
+                .map((s, idx) => ({ ...s, sequence: idx + 1 }));
+              const clone = {
+                ...rt,
+                routingMode: 'manual' as const,
+                isManualOrder: true,
+                sequenceMethod: 'manual' as const,
+                stops,
+                utilizationPercent: Math.round((stops.length / Math.max(1, rt.capacity)) * 100),
+              };
+              computeRouteDropPolicyMeta(clone, policyEnabled);
+              return clone;
+            }
+            if (rt.id === toRouteId) {
+              const stops = [...rt.stops, { ...stop, sequence: rt.stops.length + 1 }];
+              const clone = {
+                ...rt,
+                routingMode: 'manual' as const,
+                isManualOrder: true,
+                sequenceMethod: 'manual' as const,
+                stops,
+                utilizationPercent: Math.round((stops.length / Math.max(1, rt.capacity)) * 100),
+              };
+              computeRouteDropPolicyMeta(clone, policyEnabled);
+              return clone;
+            }
+            return rt;
+          })
+          .filter((rt) => rt.stops.length > 0);
         const updated: Roster = {
           ...r,
           routingMode: 'manual',
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
           updatedAt: new Date().toISOString(),
-          routes: r.routes
-            .map((rt) => {
-              if (rt.id === fromRouteId) {
-                const stops = rt.stops
-                  .filter((s) => s.employeeId !== employeeId)
-                  .map((s, idx) => ({ ...s, sequence: idx + 1 }));
-                return {
-                  ...rt,
-                  routingMode: 'manual' as const,
-                  isManualOrder: true,
-                  sequenceMethod: 'manual' as const,
-                  stops,
-                  utilizationPercent: Math.round((stops.length / Math.max(1, rt.capacity)) * 100),
-                };
-              }
-              if (rt.id === toRouteId) {
-                const stops = [...rt.stops, { ...stop, sequence: rt.stops.length + 1 }];
-                return {
-                  ...rt,
-                  routingMode: 'manual' as const,
-                  isManualOrder: true,
-                  sequenceMethod: 'manual' as const,
-                  stops,
-                  utilizationPercent: Math.round((stops.length / Math.max(1, rt.capacity)) * 100),
-                };
-              }
-              return rt;
-            })
-            .filter((rt) => rt.stops.length > 0),
+          routes: nextRoutes,
         };
         persistRosterUpdate(updated);
         showToast(`${stop.employeeName} moved to ${toRt.routeLabel}.`, 'info');
@@ -1287,28 +1342,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRosters((prev) =>
       prev.map((r) => {
         if (r.id !== rosterId) return r;
+        const policyEnabled = r.femaleFirstPolicy !== false;
+        const nextRoutes = r.routes.map((rt) => {
+          if (rt.id !== routeId) return rt;
+          const idx = rt.stops.findIndex((s) => s.employeeId === employeeId);
+          if (idx < 0) return rt;
+          const target = direction === 'up' ? idx - 1 : idx + 1;
+          if (target < 0 || target >= rt.stops.length) return rt;
+          const next = [...rt.stops];
+          const tmp = next[idx];
+          next[idx] = next[target];
+          next[target] = tmp;
+          const clone = {
+            ...rt,
+            routingMode: 'manual' as const,
+            isManualOrder: true,
+            sequenceMethod: 'manual' as const,
+            stops: next.map((s, i) => ({ ...s, sequence: i + 1 })),
+          };
+          computeRouteDropPolicyMeta(clone, policyEnabled);
+          return clone;
+        });
         const updated: Roster = {
           ...r,
           routingMode: 'manual',
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
           updatedAt: new Date().toISOString(),
-          routes: r.routes.map((rt) => {
-            if (rt.id !== routeId) return rt;
-            const idx = rt.stops.findIndex((s) => s.employeeId === employeeId);
-            if (idx < 0) return rt;
-            const target = direction === 'up' ? idx - 1 : idx + 1;
-            if (target < 0 || target >= rt.stops.length) return rt;
-            const next = [...rt.stops];
-            const tmp = next[idx];
-            next[idx] = next[target];
-            next[target] = tmp;
-            return {
-              ...rt,
-              routingMode: 'manual' as const,
-              isManualOrder: true,
-              sequenceMethod: 'manual' as const,
-              stops: next.map((s, i) => ({ ...s, sequence: i + 1 })),
-            };
-          }),
+          routes: nextRoutes,
         };
         persistRosterUpdate(updated);
         return updated;
@@ -1326,29 +1386,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRosters((prev) =>
       prev.map((r) => {
         if (r.id !== rosterId) return r;
+        const policyEnabled = r.femaleFirstPolicy !== false;
+        const nextRoutes = r.routes.map((rt) => {
+          if (rt.id !== routeId) return rt;
+          const fromIdx = rt.stops.findIndex((s) => s.employeeId === draggedEmployeeId);
+          const toIdx = rt.stops.findIndex((s) => s.employeeId === targetEmployeeId);
+          if (fromIdx < 0 || toIdx < 0) return rt;
+          const next = [...rt.stops];
+          const [moved] = next.splice(fromIdx, 1);
+          next.splice(toIdx, 0, moved);
+          const clone = {
+            ...rt,
+            routingMode: 'manual' as const,
+            isManualOrder: true,
+            sequenceMethod: 'manual' as const,
+            stops: next.map((s, i) => ({ ...s, sequence: i + 1 })),
+          };
+          computeRouteDropPolicyMeta(clone, policyEnabled);
+          return clone;
+        });
         const updated: Roster = {
           ...r,
           routingMode: 'manual',
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
           updatedAt: new Date().toISOString(),
-          routes: r.routes.map((rt) => {
-            if (rt.id !== routeId) return rt;
-            const fromIdx = rt.stops.findIndex((s) => s.employeeId === draggedEmployeeId);
-            const toIdx = rt.stops.findIndex((s) => s.employeeId === targetEmployeeId);
-            if (fromIdx < 0 || toIdx < 0) return rt;
-            const next = [...rt.stops];
-            const [moved] = next.splice(fromIdx, 1);
-            next.splice(toIdx, 0, moved);
-            return {
-              ...rt,
-              routingMode: 'manual' as const,
-              isManualOrder: true,
-              sequenceMethod: 'manual' as const,
-              stops: next.map((s, i) => ({ ...s, sequence: i + 1 })),
-            };
-          }),
+          routes: nextRoutes,
         };
         persistRosterUpdate(updated);
-        showToast('Stop order updated manually (saved).', 'info');
+        const touched = nextRoutes.find((rt) => rt.id === routeId);
+        if (touched?.hasPolicyViolation) {
+          showToast('Stop order saved — note: this sequence currently violates Female-First, Male-Last drop policy.', 'error');
+        } else {
+          showToast('Stop order updated manually (saved).', 'info');
+        }
         return updated;
       })
     );
@@ -1363,6 +1433,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           showToast('No saved optimized stop order found. Use Recalculate Sequence instead.', 'info');
           return r;
         }
+        const policyEnabled = r.femaleFirstPolicy !== false;
         const rankMap = new Map(targetRt.optimizedStopIds.map((id, i) => [id, i]));
         const nextRoutes = r.routes.map((rt) => {
           if (rt.id !== routeId) return rt;
@@ -1373,18 +1444,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           const restoredMode =
             rt.geometrySource === 'osrm' ? ('gps' as const) : ('address_provisional' as const);
-          return {
+          const clone = {
             ...rt,
             routingMode: restoredMode,
             isManualOrder: false,
             sequenceMethod:
               rt.geometrySource === 'osrm'
-                ? ('osrm_exact_tsp' as const)
+                ? rt.tripType === 'drop' && policyEnabled
+                  ? ('osrm_female_first_tsp' as const)
+                  : ('osrm_exact_tsp' as const)
                 : rt.tripType === 'pickup'
                 ? ('locality_pickup' as const)
+                : policyEnabled
+                ? ('locality_drop_female_first' as const)
                 : ('locality_drop' as const),
             stops: sorted.map((s, i) => ({ ...s, sequence: i + 1 })),
           };
+          computeRouteDropPolicyMeta(clone, policyEnabled);
+          return clone;
         });
         const anyManual = nextRoutes.some((rt) => rt.isManualOrder);
         const allGps = nextRoutes.length > 0 && nextRoutes.every((rt) => rt.routingMode === 'gps' && rt.geometrySource === 'osrm');
@@ -1392,6 +1469,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated: Roster = {
           ...r,
           routingMode: anyManual ? 'manual' : allGps ? 'gps' : someGps ? 'hybrid' : 'address_provisional',
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
           routes: nextRoutes,
           updatedAt: new Date().toISOString(),
         };
@@ -1400,6 +1478,103 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return updated;
       })
     );
+  };
+
+  const bulkUpdateEmployeeGender: AppContextValue['bulkUpdateEmployeeGender'] = async (updates) => {
+    const data = await apiFetch(`/api/companies/${encodeURIComponent(activeCompanyId)}/employees/bulk-gender`, {
+      method: 'POST',
+      body: JSON.stringify({ updates, actorEmail: user?.email || 'admin' }),
+    });
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    setEmployees((prev) =>
+      prev.map((emp) => {
+        const u = updateMap.get(emp.id);
+        if (!u) return emp;
+        return {
+          ...emp,
+          ...(u.gender !== undefined ? { gender: u.gender } : {}),
+          ...(u.dropPriority !== undefined ? { dropPriority: u.dropPriority } : {}),
+        };
+      })
+    );
+    showToast(`Updated gender/drop priority for ${data.updated} employee(s).`);
+    return Number(data.updated || 0);
+  };
+
+  const updateStopDropPriority: AppContextValue['updateStopDropPriority'] = async (
+    rosterId,
+    routeId,
+    employeeId,
+    gender,
+    dropPriority = 'auto'
+  ) => {
+    await bulkUpdateEmployeeGender([{ id: employeeId, gender, dropPriority }]);
+    const resolvedDp = resolveEmployeeDropPriority({ gender, dropPriority });
+    setRosters((prev) =>
+      prev.map((r) => {
+        if (r.id !== rosterId) return r;
+        const policyEnabled = r.femaleFirstPolicy !== false;
+        const nextRoutes = r.routes.map((rt) => {
+          if (rt.id !== routeId) return rt;
+          const clone = {
+            ...rt,
+            stops: rt.stops.map((s) =>
+              s.employeeId === employeeId
+                ? {
+                    ...s,
+                    gender,
+                    dropPriority: resolvedDp,
+                    needsGenderReview: resolvedDp === 'unspecified',
+                  }
+                : { ...s }
+            ),
+          };
+          computeRouteDropPolicyMeta(clone, policyEnabled);
+          return clone;
+        });
+        const updated: Roster = {
+          ...r,
+          routes: nextRoutes,
+          policySummary: computeRosterPolicySummary(nextRoutes.map((rt) => ({ ...rt, stops: rt.stops.map((s) => ({ ...s })) })), policyEnabled),
+          updatedAt: new Date().toISOString(),
+        };
+        persistRosterUpdate(updated);
+        return updated;
+      })
+    );
+  };
+
+  const sortRosterRoutes: AppContextValue['sortRosterRoutes'] = async (
+    rosterId,
+    sortMode,
+    routeId,
+    force = false
+  ) => {
+    const data = await apiFetch(
+      `/api/companies/${encodeURIComponent(activeCompanyId)}/rosters/${encodeURIComponent(rosterId)}/sort-route`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ sortMode, routeId, force }),
+      }
+    );
+    if (data.requiresConfirmOverwrite) {
+      return {
+        requiresConfirmOverwrite: true,
+        message: data.message,
+        manualRouteNames: data.manualRouteNames || [],
+      };
+    }
+    const updated: Roster = data.roster;
+    setRosters((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    const labelMap: Record<string, string> = {
+      optimized: 'Optimized Road Order',
+      locality: 'Locality Order',
+      direction: 'Route Direction',
+      gender_priority: 'Female-First, Male-Last Priority',
+      shift: 'Shift Priority',
+    };
+    showToast(`Applied ${labelMap[sortMode] || sortMode} and saved to database.`);
+    return { roster: updated };
   };
 
   const recalculateRouteSequence: AppContextValue['recalculateRouteSequence'] = async (
@@ -1663,6 +1838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteEmployee,
         restoreEmployee,
         bulkUpdateEmployeeShift,
+        bulkUpdateEmployeeGender,
         saveRoster,
         deleteRoster,
         duplicateRoster,
@@ -1677,6 +1853,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reorderStopInRoute,
         moveStopToPositionInRoute,
         restoreOptimizedOrder,
+        updateStopDropPriority,
+        sortRosterRoutes,
         recalculateRouteSequence,
         changeRouteCapacity,
         applyRosterSnapshot,

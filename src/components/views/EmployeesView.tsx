@@ -89,6 +89,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
     deleteEmployee,
     restoreEmployee,
     bulkUpdateEmployeeShift,
+    bulkUpdateEmployeeGender,
     refreshWorkspace,
     showToast,
     setView,
@@ -106,6 +107,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkShiftId, setBulkShiftId] = useState(shifts[0]?.id || '');
+  const [bulkGender, setBulkGender] = useState<'female' | 'male' | 'other' | ''>('female');
 
   const [editing, setEditing] = useState<EmployeeFull | null>(null);
   const [viewing, setViewing] = useState<EmployeeFull | null>(null);
@@ -1232,6 +1234,32 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
             >
               Assign Shift
             </button>
+            <span className="text-slate-300">|</span>
+            <select
+              value={bulkGender}
+              onChange={(e) => setBulkGender(e.target.value as 'female' | 'male' | 'other' | '')}
+              className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+            >
+              <option value="female">Female</option>
+              <option value="male">Male</option>
+              <option value="other">Other</option>
+              <option value="">Unspecified</option>
+            </select>
+            <button
+              onClick={async () => {
+                try {
+                  await bulkUpdateEmployeeGender(
+                    selectedIds.map((id) => ({ id, gender: bulkGender, dropPriority: 'auto' }))
+                  );
+                  setSelectedIds([]);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Bulk gender update failed.', 'error');
+                }
+              }}
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+            >
+              Set Gender
+            </button>
           </div>
         )}
       </div>
@@ -1765,7 +1793,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div>
                     <label className="block text-[11px] font-medium text-slate-700">Department</label>
                     <input
@@ -1786,6 +1814,23 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                       <option value="male">Male</option>
                       <option value="female">Female</option>
                       <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-700">Drop Priority</label>
+                    <select
+                      value={editing.dropPriority || 'auto'}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          dropPriority: e.target.value as NonNullable<EmployeeFull['dropPriority']>,
+                        })
+                      }
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                    >
+                      <option value="auto">Auto (from Gender)</option>
+                      <option value="female_first">Female-First</option>
+                      <option value="male_last">Male-Last</option>
                     </select>
                   </div>
                   <div>

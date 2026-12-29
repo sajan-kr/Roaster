@@ -44,22 +44,22 @@ const VIEW_TITLES: Record<AppView, string> = {
   landing: 'SmartCab',
   super_admin: 'Super Admin Console',
   dashboard: 'Dashboard',
-  create_roster: 'Route Planning',
+  create_roster: 'Create Roster',
   employees: 'Employees',
   add_employee: 'Add Employee',
   address_verification: 'Address Verification',
-  import: 'Route Planning',
-  smart_upload: 'Route Planning',
+  import: 'Create Roster',
+  smart_upload: 'Create Roster',
   offices: 'Shift Management',
   shifts: 'Shift Management',
   schedule: 'Shift Management',
-  vendors: 'Cab Management',
-  vehicles: 'Cab Management',
-  drivers: 'Drivers',
-  fleet: 'Cab Management',
-  optimizer: 'Route Planning',
-  roster: 'Route Management',
-  map: 'Route Management',
+  vendors: 'Vehicles & Drivers',
+  vehicles: 'Vehicles & Drivers',
+  drivers: 'Vehicles & Drivers',
+  fleet: 'Vehicles & Drivers',
+  optimizer: 'Create Roster',
+  roster: 'Routes & Map',
+  map: 'Routes & Map',
   employee_portal: 'My Commute',
   driver_portal: 'My Trips',
   vendor_portal: 'Vendor Portal',
@@ -73,9 +73,10 @@ const VIEW_TITLES: Record<AppView, string> = {
 
 function isNavItemActive(itemId: AppView, currentView: AppView): boolean {
   if (itemId === currentView) return true;
+  if (itemId === 'employees' && (currentView === 'add_employee' || currentView === 'address_verification')) return true;
   if (itemId === 'create_roster' && (currentView === 'smart_upload' || currentView === 'import' || currentView === 'optimizer')) return true;
   if (itemId === 'map' && currentView === 'roster') return true;
-  if (itemId === 'vehicles' && (currentView === 'fleet' || currentView === 'vendors')) return true;
+  if (itemId === 'vehicles' && (currentView === 'fleet' || currentView === 'vendors' || currentView === 'drivers')) return true;
   if (itemId === 'schedule' && (currentView === 'shifts' || currentView === 'offices')) return true;
   if (itemId === 'settings' && (currentView === 'subscriptions' || currentView === 'audit_logs' || currentView === 'notifications' || currentView === 'profile')) return true;
   return false;
@@ -90,6 +91,9 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
     user,
     signOutUser,
     activeCompany,
+    shifts,
+    activeRoster,
+    rosters,
     notifications,
     toast,
     dismissToast,
@@ -98,6 +102,10 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const currentRoster = activeRoster || rosters[0] || null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const displayDate = currentRoster?.rosterDate || todayIso;
+  const displayShift = currentRoster?.shiftName || shifts[0]?.name || 'No Shift';
 
   const navByRole: Record<UserRole, NavGroup[]> = {
     super_admin: [
@@ -125,13 +133,11 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
       {
         items: [
           { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+          { id: 'create_roster', label: 'Create Roster', icon: CalendarPlus },
           { id: 'employees', label: 'Employees', icon: Users },
-          { id: 'add_employee', label: 'Add Employee', icon: UserPlus },
-          { id: 'address_verification', label: 'Address Verification', icon: MapPin },
-          { id: 'vehicles', label: 'Cab Management', icon: Car },
-          { id: 'drivers', label: 'Drivers', icon: Truck },
-          { id: 'create_roster', label: 'Route Planning', icon: CalendarPlus },
-          { id: 'map', label: 'Route Management', icon: Map },
+          { id: 'map', label: 'Routes & Map', icon: Map },
+          { id: 'vehicles', label: 'Vehicles & Drivers', icon: Car },
+          { id: 'schedule', label: 'Shift Management', icon: Clock },
           { id: 'reports', label: 'Reports', icon: FileBarChart2 },
           { id: 'settings', label: 'Settings', icon: Settings },
         ],
@@ -318,7 +324,16 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="hidden xl:flex items-center gap-3 border-r border-slate-200 pr-3 text-xs text-slate-600">
+              <span className="font-mono tabular-nums text-slate-700">{displayDate}</span>
+              <span className="text-slate-300">|</span>
+              <span className="inline-flex items-center gap-1 font-medium text-[#0B1F3A]">
+                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                {displayShift}
+              </span>
+            </div>
+
             <label className="hidden md:flex items-center gap-1.5 text-xs text-slate-500">
               <span>Role:</span>
               <select
@@ -347,15 +362,17 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
               )}
             </button>
 
-            {isAdmin && view !== 'create_roster' && (
-              <button
-                onClick={() => setView('create_roster')}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t.createNewRoster}
-              </button>
-            )}
+            <button
+              onClick={() => setView('profile')}
+              aria-label="User Profile"
+              title={user?.displayName || ROLE_LABELS[role]}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#0B1F3A] cursor-pointer"
+            >
+              <UserCircle className="h-4 w-4 text-slate-500" />
+              <span className="hidden lg:inline max-w-[100px] truncate">
+                {user?.displayName?.split(' ')[0] || 'Admin'}
+              </span>
+            </button>
           </div>
         </header>
 

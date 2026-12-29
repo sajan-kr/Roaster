@@ -3,10 +3,13 @@ import type {
   CabRoute,
   CabSelectionMode,
   Driver,
+  DropPolicySummary,
+  DropPriorityGroup,
   EmployeeFull,
   Office,
   OptimizationConstraints,
   RoutePlanningMode,
+  RouteSortMode,
   RouteStop,
   Shift,
   UnassignedEmployee,
@@ -40,6 +43,152 @@ export interface AddressRosterResult {
   routingMode: RoutePlanningMode;
   gpsEmployeeCount: number;
   addressEstimateCount: number;
+  femaleFirstPolicy: boolean;
+  policySummary: DropPolicySummary;
+}
+
+/**
+ * Resolves drop priority strictly from explicit saved employee fields.
+ * NEVER infers or guesses gender from employee names.
+ */
+export function resolveEmployeeDropPriority(
+  emp: Pick<EmployeeFull, 'gender' | 'dropPriority'>
+): DropPriorityGroup {
+  if (emp.dropPriority === 'female_first') return 'female_first';
+  if (emp.dropPriority === 'male_last') return 'male_last';
+  const g = String(emp.gender || '').trim().toLowerCase();
+  if (g === 'female' || g === 'f') return 'female_first';
+  if (g === 'male' || g === 'm') return 'male_last';
+  return 'unspecified';
+}
+
+export function resolveStopDropPriority(
+  stop: Pick<RouteStop, 'gender' | 'dropPriority'>
+): DropPriorityGroup {
+  if (stop.dropPriority === 'female_first') return 'female_first';
+  if (stop.dropPriority === 'male_last') return 'male_last';
+  const g = String(stop.gender || '').trim().toLowerCase();
+  if (g === 'female' || g === 'f') return 'female_first';
+  if (g === 'male' || g === 'm') return 'male_last';
+  return 'unspecified';
+}
+
+/**
+ * Recomputes drop-policy counts, `isLastDrop`, `femaleFirstApplied`, `hasPolicyViolation`,
+ * and `finalDropEmployeeName` strictly from the route's actual saved stop sequence.
+ */
+export function computeRouteDropPolicyMeta(
+  route: CabRoute,
+  femaleFirstEnabled: boolean
+): {
+  femaleCount: number;
+  maleCount: number;
+  unspecifiedGenderCount: number;
+  femaleFirstApplied: boolean;
+  hasPolicyViolation: boolean;
+  finalDropEmployeeName?: string;
+} {
+  const stops = route.stops;
+  let femaleCount = 0;
+  let maleCount = 0;
+  let unspecifiedGenderCount = 0;
+  const ranks: number[] = [];
+
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    const dp = resolveStopDropPriority(s);
+    s.dropPriority = dp;
+    s.needsGenderReview = dp === 'unspecified';
+    s.isLastDrop = route.tripType === 'drop' && stops.length > 0 && i === stops.length - 1;
+
+    if (dp === 'female_first') {
+      femaleCount += 1;
+      ranks.push(0);
+    } else if (dp === 'male_last') {
+      maleCount += 1;
+      ranks.push(2);
+    } else {
+      unspecifiedGenderCount += 1;
+      ranks.push(1);
+    }
+  }
+
+  let hasPolicyViolation = false;
+  if (route.tripType === 'drop' && femaleFirstEnabled && stops.length > 0) {
+    // Stage monotonicity check: 0 (female_first) -> 1 (unspecified) -> 2 (male_last)
+    let maxSeen = -1;
+    for (const r of ranks) {
+      if (r < maxSeen) {
+        hasPolicyViolation = true;
+        break;
+      }
+      if (r > maxSeen) maxSeen = r;
+    }
+    // Whenever any male is assigned to the drop vehicle, the final stop MUST be male_last
+    if (maleCount > 0 && ranks[ranks.length - 1] !== 2) {
+      hasPolicyViolation = true;
+    }
+  }
+
+  const finalStop = stops.length > 0 ? stops[stops.length - 1] : undefined;
+  const finalDropEmployeeName = route.tripType === 'drop' ? finalStop?.employeeName : undefined;
+  const femaleFirstApplied = route.tripType === 'drop' && femaleFirstEnabled && !hasPolicyViolation;
+
+  route.femaleCount = femaleCount;
+  route.maleCount = maleCount;
+  route.unspecifiedGenderCount = unspecifiedGenderCount;
+  route.femaleFirstApplied = femaleFirstApplied;
+  route.hasPolicyViolation = hasPolicyViolation;
+  route.finalDropEmployeeName = finalDropEmployeeName;
+
+  return {
+    femaleCount,
+    maleCount,
+    unspecifiedGenderCount,
+    femaleFirstApplied,
+    hasPolicyViolation,
+    finalDropEmployeeName,
+  };
+}
+
+export function computeRosterPolicySummary(
+  routes: CabRoute[],
+  femaleFirstEnabled: boolean
+): DropPolicySummary {
+  let compliantRoutes = 0;
+  let violationRoutes = 0;
+  let missingGenderCount = 0;
+  let maleFinalDropVerifiedRoutes = 0;
+  let femaleOnlyRoutes = 0;
+  let maleOnlyRoutes = 0;
+  let mixedRoutes = 0;
+
+  for (const rt of routes) {
+    const meta = computeRouteDropPolicyMeta(rt, femaleFirstEnabled);
+    missingGenderCount += meta.unspecifiedGenderCount;
+    if (meta.hasPolicyViolation) violationRoutes += 1;
+    else compliantRoutes += 1;
+
+    if (meta.femaleCount > 0 && meta.maleCount > 0) mixedRoutes += 1;
+    else if (meta.femaleCount > 0 && meta.maleCount === 0 && meta.unspecifiedGenderCount === 0) femaleOnlyRoutes += 1;
+    else if (meta.maleCount > 0 && meta.femaleCount === 0 && meta.unspecifiedGenderCount === 0) maleOnlyRoutes += 1;
+
+    if (rt.tripType === 'drop' && meta.maleCount > 0 && rt.stops.length > 0) {
+      const lastDp = resolveStopDropPriority(rt.stops[rt.stops.length - 1]);
+      if (lastDp === 'male_last') maleFinalDropVerifiedRoutes += 1;
+    }
+  }
+
+  return {
+    femaleFirstEnabled,
+    compliantRoutes,
+    violationRoutes,
+    missingGenderCount,
+    maleFinalDropVerifiedRoutes,
+    femaleOnlyRoutes,
+    maleOnlyRoutes,
+    mixedRoutes,
+  };
 }
 
 export function getCabSeatLabel(seats: number): string {
@@ -93,15 +242,31 @@ export interface ExactSequenceResult {
   totalDistanceKm: number;
 }
 
+export interface ExactSequenceOptions {
+  dropPolicy?: 'standard' | 'female_first_male_last';
+  stopPriorities?: DropPriorityGroup[];
+}
+
+function priorityToRank(dp?: DropPriorityGroup): number {
+  if (dp === 'female_first') return 0;
+  if (dp === 'male_last') return 2;
+  return 1;
+}
+
 /**
  * Exact asymmetric open-path TSP optimizer (Held-Karp dynamic programming for n <= 12;
- * nearest-neighbor + directed 2-opt fallback for larger groups).
+ * staged greedy + directed relocation fallback for larger groups).
  *
  * Matrix convention: index 0 = Company Office; indices 1..n = employee stops.
  * - Pickup (`stop_0 -> stop_1 -> ... -> stop_{n-1} -> office`): minimizes total directed road
  *   duration + distance from the picked sequence ending at the office.
  * - Drop (`office -> stop_0 -> stop_1 -> ... -> stop_{n-1}`): independently minimizes total
  *   directed road duration + distance starting at the office.
+ *   When `dropPolicy === 'female_first_male_last'` and `stopPriorities` are provided:
+ *   enforces exact stage order `female_first (0) -> unspecified (1) -> male_last (2)` so ALL
+ *   female stops precede ALL unspecified/male stops, the FINAL stop is ALWAYS male whenever
+ *   any male is present, AND road duration/distance is globally minimized across both
+ *   intra-group ordering and the group boundary transition (preventing unnecessary backtracking).
  *
  * NEVER reverses pickup order to compute drop order!
  */
@@ -109,7 +274,8 @@ export function optimizeStopSequenceExact(
   matrix: { distancesKm: number[][]; durationsMin: number[][] },
   stopCount: number,
   tripType: 'pickup' | 'drop',
-  serviceTimePerStopMin = 2
+  serviceTimePerStopMin = 2,
+  options?: ExactSequenceOptions
 ): ExactSequenceResult {
   if (stopCount <= 0) {
     return { order: [], totalDurationMin: 0, totalDistanceKm: 0 };
@@ -123,6 +289,26 @@ export function optimizeStopSequenceExact(
   const edgeDur = (u: number, v: number) => Number(matrix.durationsMin[u]?.[v] ?? 0);
   const edgeDist = (u: number, v: number) => Number(matrix.distancesKm[u]?.[v] ?? 0);
   const edgeCost = (u: number, v: number) => edgeDur(u, v) * 1000 + edgeDist(u, v);
+
+  const enforceFemaleFirst =
+    tripType === 'drop' &&
+    options?.dropPolicy === 'female_first_male_last' &&
+    Array.isArray(options.stopPriorities) &&
+    options.stopPriorities.length === stopCount;
+
+  const ranks = enforceFemaleFirst
+    ? options!.stopPriorities!.map((p) => priorityToRank(p))
+    : new Array<number>(stopCount).fill(0);
+
+  let stage0Mask = 0;
+  let stage1Mask = 0;
+  if (enforceFemaleFirst) {
+    for (let i = 0; i < stopCount; i++) {
+      if (ranks[i] === 0) stage0Mask |= 1 << i;
+      else if (ranks[i] === 1) stage1Mask |= 1 << i;
+    }
+  }
+  const stage01Mask = stage0Mask | stage1Mask;
 
   const scorePath = (order: number[]) => {
     let dur = 0;
@@ -155,8 +341,10 @@ export function optimizeStopSequenceExact(
     parent.fill(-1);
 
     if (tripType === 'drop') {
-      // Base: office (0) -> stop i
+      // Base: office (0) -> stop i (only lowest non-empty priority stage can start!)
+      const minRank = enforceFemaleFirst ? Math.min(...ranks) : 0;
       for (let i = 0; i < n; i++) {
+        if (enforceFemaleFirst && ranks[i] !== minRank) continue;
         dp[(1 << i) * n + i] = edgeCost(0, i + 1);
       }
     } else {
@@ -173,6 +361,11 @@ export function optimizeStopSequenceExact(
         if (curCost >= INF) continue;
         for (let next = 0; next < n; next++) {
           if ((mask & (1 << next)) !== 0) continue;
+          if (enforceFemaleFirst) {
+            const nr = ranks[next];
+            if (nr === 1 && (mask & stage0Mask) !== stage0Mask) continue;
+            if (nr === 2 && (mask & stage01Mask) !== stage01Mask) continue;
+          }
           const nextMask = mask | (1 << next);
           const candidate = curCost + edgeCost(last + 1, next + 1);
           const idx = nextMask * n + next;
@@ -185,16 +378,18 @@ export function optimizeStopSequenceExact(
     }
 
     const fullMask = totalMasks - 1;
-    let bestLast = 0;
+    let bestLast = -1;
     let bestCost = INF;
     for (let last = 0; last < n; last++) {
       const base = dp[fullMask * n + last];
+      if (base >= INF) continue;
       const total = tripType === 'pickup' ? base + edgeCost(last + 1, 0) : base;
       if (total < bestCost) {
         bestCost = total;
         bestLast = last;
       }
     }
+    if (bestLast === -1) bestLast = 0;
 
     const order: number[] = [];
     let curMask = fullMask;
@@ -214,7 +409,68 @@ export function optimizeStopSequenceExact(
     };
   }
 
-  // Fallback for >12 stops: multi-start greedy + directed relocation improvement
+  // Fallback for >12 stops: if female-first is active, optimize each stage sequentially
+  if (enforceFemaleFirst) {
+    const stages: number[][] = [
+      Array.from({ length: stopCount }, (_, i) => i).filter((i) => ranks[i] === 0),
+      Array.from({ length: stopCount }, (_, i) => i).filter((i) => ranks[i] === 1),
+      Array.from({ length: stopCount }, (_, i) => i).filter((i) => ranks[i] === 2),
+    ].filter((s) => s.length > 0);
+
+    const combinedOrder: number[] = [];
+    let curNode = 0; // office
+    for (const stage of stages) {
+      const remaining = new Set(stage);
+      const stageOrder: number[] = [];
+      while (remaining.size > 0) {
+        let pick = -1;
+        let pickCost = Infinity;
+        for (const r of remaining) {
+          const c = edgeCost(curNode, r + 1);
+          if (c < pickCost) {
+            pickCost = c;
+            pick = r;
+          }
+        }
+        stageOrder.push(pick);
+        remaining.delete(pick);
+        curNode = pick + 1;
+      }
+      // Directed single-stop relocation strictly within this priority stage
+      const startOffset = combinedOrder.length;
+      combinedOrder.push(...stageOrder);
+      let improved = true;
+      while (improved) {
+        improved = false;
+        for (let i = startOffset; i < combinedOrder.length; i++) {
+          const node = combinedOrder[i];
+          const curScore = scorePath(combinedOrder);
+          for (let j = startOffset; j < combinedOrder.length; j++) {
+            if (i === j) continue;
+            const cand = [...combinedOrder];
+            cand.splice(i, 1);
+            cand.splice(j, 0, node);
+            const sc = scorePath(cand);
+            if (sc.cost + 1e-6 < curScore.cost) {
+              combinedOrder.splice(0, combinedOrder.length, ...cand);
+              improved = true;
+              break;
+            }
+          }
+          if (improved) break;
+        }
+      }
+      curNode = combinedOrder[combinedOrder.length - 1] + 1;
+    }
+    const finalScore = scorePath(combinedOrder);
+    return {
+      order: combinedOrder,
+      totalDurationMin: Number(finalScore.dur.toFixed(1)),
+      totalDistanceKm: Number(finalScore.dist.toFixed(2)),
+    };
+  }
+
+  // Standard fallback for >12 stops: multi-start greedy + directed relocation improvement
   let bestOrder = Array.from({ length: stopCount }, (_, i) => i);
   let bestScore = scorePath(bestOrder);
 
@@ -865,9 +1121,29 @@ export function splitZoneIntoBalancedGroups<T extends { parsed: ParsedLocalityIn
  * - Drop exits the office onto the closest trunk corridor and clears the largest shared drop cluster
  *   on each outward ring before branching into secondary side pockets.
  */
+function sortDropPartitionProvisional<T extends { parsed: ParsedLocalityInfo; emp: EmployeeFull }>(
+  partition: T[]
+): T[] {
+  if (partition.length <= 1) return [...partition];
+  const subCounts = new Map<string, number>();
+  for (const item of partition) {
+    subCounts.set(item.parsed.subAreaKey, (subCounts.get(item.parsed.subAreaKey) || 0) + 1);
+  }
+  return [...partition].sort((a, b) => {
+    const ringDiff = a.parsed.corridorOrderFromOffice - b.parsed.corridorOrderFromOffice;
+    if (ringDiff !== 0) return ringDiff;
+    const densityDiff = (subCounts.get(b.parsed.subAreaKey) || 0) - (subCounts.get(a.parsed.subAreaKey) || 0);
+    if (densityDiff !== 0) return densityDiff;
+    const hCmp = b.parsed.houseGroupKey.localeCompare(a.parsed.houseGroupKey);
+    if (hCmp !== 0) return hCmp;
+    return a.parsed.subAreaKey.localeCompare(b.parsed.subAreaKey);
+  });
+}
+
 export function orderProvisionalStopsForTrip<T extends { parsed: ParsedLocalityInfo; emp: EmployeeFull }>(
   group: T[],
-  tripType: 'pickup' | 'drop'
+  tripType: 'pickup' | 'drop',
+  options?: { femaleFirst?: boolean }
 ): T[] {
   if (group.length <= 1) return [...group];
   if (tripType === 'pickup') {
@@ -882,20 +1158,93 @@ export function orderProvisionalStopsForTrip<T extends { parsed: ParsedLocalityI
     });
   }
 
+  if (options?.femaleFirst) {
+    const females: T[] = [];
+    const unspecified: T[] = [];
+    const males: T[] = [];
+    for (const item of group) {
+      const dp = resolveEmployeeDropPriority(item.emp);
+      if (dp === 'female_first') females.push(item);
+      else if (dp === 'male_last') males.push(item);
+      else unspecified.push(item);
+    }
+    return [
+      ...sortDropPartitionProvisional(females),
+      ...sortDropPartitionProvisional(unspecified),
+      ...sortDropPartitionProvisional(males),
+    ];
+  }
+
   // Independent Drop heuristic: count cluster sizes per sub-area so the cab serves the
   // highest-density trunk drop inside the closest ring first, minimizing backtracking.
-  const subCounts = new Map<string, number>();
-  for (const item of group) {
-    subCounts.set(item.parsed.subAreaKey, (subCounts.get(item.parsed.subAreaKey) || 0) + 1);
+  return sortDropPartitionProvisional(group);
+}
+
+/**
+ * Shared deterministic sorter for the interactive Route Sorting Panel.
+ * Modes:
+ * - 'locality': zone -> sub-area -> house/society -> employee name
+ * - 'direction': outer-to-inner for pickup; inner-to-outer for drop
+ * - 'gender_priority': female_first -> unspecified -> male_last (relative/direction order within each stage)
+ * - 'shift': shift-aligned reporting sequence (code/name) respecting corridor direction
+ */
+export function sortRouteStopsByMode<T extends { stop: RouteStop; parsed: ParsedLocalityInfo }>(
+  items: T[],
+  mode: Exclude<RouteSortMode, 'optimized' | 'manual'>,
+  tripType: 'pickup' | 'drop',
+  femaleFirstEnabled: boolean
+): T[] {
+  if (items.length <= 1) return [...items];
+  const copy = [...items];
+  if (mode === 'locality') {
+    return copy.sort((a, b) => {
+      const z = a.parsed.zoneLabel.localeCompare(b.parsed.zoneLabel);
+      if (z !== 0) return z;
+      const s = a.parsed.subAreaLabel.localeCompare(b.parsed.subAreaLabel);
+      if (s !== 0) return s;
+      const h = a.parsed.houseGroupKey.localeCompare(b.parsed.houseGroupKey);
+      if (h !== 0) return h;
+      return a.stop.employeeName.localeCompare(b.stop.employeeName);
+    });
   }
-  return [...group].sort((a, b) => {
-    const ringDiff = a.parsed.corridorOrderFromOffice - b.parsed.corridorOrderFromOffice;
-    if (ringDiff !== 0) return ringDiff;
-    const densityDiff = (subCounts.get(b.parsed.subAreaKey) || 0) - (subCounts.get(a.parsed.subAreaKey) || 0);
-    if (densityDiff !== 0) return densityDiff;
-    const hCmp = b.parsed.houseGroupKey.localeCompare(a.parsed.houseGroupKey);
-    if (hCmp !== 0) return hCmp;
-    return a.parsed.subAreaKey.localeCompare(b.parsed.subAreaKey);
+  if (mode === 'direction') {
+    return copy.sort((a, b) => {
+      const diff =
+        tripType === 'pickup'
+          ? b.parsed.corridorOrderFromOffice - a.parsed.corridorOrderFromOffice
+          : a.parsed.corridorOrderFromOffice - b.parsed.corridorOrderFromOffice;
+      if (diff !== 0) return diff;
+      const s = a.parsed.subAreaKey.localeCompare(b.parsed.subAreaKey);
+      if (s !== 0) return s;
+      return a.stop.employeeName.localeCompare(b.stop.employeeName);
+    });
+  }
+  if (mode === 'gender_priority') {
+    return copy.sort((a, b) => {
+      const rA = priorityToRank(resolveStopDropPriority(a.stop));
+      const rB = priorityToRank(resolveStopDropPriority(b.stop));
+      if (rA !== rB) return rA - rB;
+      const dir =
+        tripType === 'pickup'
+          ? b.parsed.corridorOrderFromOffice - a.parsed.corridorOrderFromOffice
+          : a.parsed.corridorOrderFromOffice - b.parsed.corridorOrderFromOffice;
+      if (dir !== 0) return dir;
+      return a.stop.employeeName.localeCompare(b.stop.employeeName);
+    });
+  }
+  // 'shift': sort by corridor + employee code/name (preserving female-first when enabled on drop)
+  return copy.sort((a, b) => {
+    if (tripType === 'drop' && femaleFirstEnabled) {
+      const rA = priorityToRank(resolveStopDropPriority(a.stop));
+      const rB = priorityToRank(resolveStopDropPriority(b.stop));
+      if (rA !== rB) return rA - rB;
+    }
+    const dir =
+      tripType === 'pickup'
+        ? b.parsed.corridorOrderFromOffice - a.parsed.corridorOrderFromOffice
+        : a.parsed.corridorOrderFromOffice - b.parsed.corridorOrderFromOffice;
+    if (dir !== 0) return dir;
+    return (a.stop.employeeCode || '').localeCompare(b.stop.employeeCode || '') || a.stop.employeeName.localeCompare(b.stop.employeeName);
   });
 }
 
@@ -920,6 +1269,7 @@ export function buildAddressBasedRoster(params: {
   cabSelectionMode?: CabSelectionMode;
   preferredMaxGroupSize?: number;
   strictShiftCheck?: boolean;
+  femaleFirstPolicy?: boolean;
   constraints?: OptimizationConstraints;
 }): AddressRosterResult {
   const {
@@ -933,6 +1283,7 @@ export function buildAddressBasedRoster(params: {
     tripType,
     preferredMaxGroupSize,
     strictShiftCheck = true,
+    femaleFirstPolicy = true,
   } = params;
 
   const cabSelectionMode: CabSelectionMode =
@@ -1033,8 +1384,8 @@ export function buildAddressBasedRoster(params: {
     const groups = splitZoneIntoBalancedGroups(bucket.items, cabSelectionMode);
 
     for (const rawGroup of groups) {
-      // Independent pickup vs drop ordering (never simply reverse pickup for drop!)
-      const group = orderProvisionalStopsForTrip(rawGroup, tripType);
+      // Independent pickup vs drop ordering (female-first, male-last when enabled on drop!)
+      const group = orderProvisionalStopsForTrip(rawGroup, tripType, { femaleFirst: femaleFirstPolicy });
 
       const paxCount = group.length;
       const cabSeats =
@@ -1111,6 +1462,10 @@ export function buildAddressBasedRoster(params: {
           detourRatio: 0,
           pickupStatus: 'pending',
           mobileMasked: maskPhone(phone),
+          gender: g.emp.gender,
+          dropPriority: resolveEmployeeDropPriority(g.emp),
+          needsGenderReview: resolveEmployeeDropPriority(g.emp) === 'unspecified',
+          isLastDrop: tripType === 'drop' && idx === group.length - 1,
         };
       });
 
@@ -1119,7 +1474,7 @@ export function buildAddressBasedRoster(params: {
         uniqueSubs.length > 0 && !bucket.label.includes(uniqueSubs[0]) ? ` (${uniqueSubs.join(', ')})` : ''
       }`;
 
-      routes.push({
+      const builtRoute: CabRoute = {
         id: `addr-rt-${routeCounter}`,
         routeLabel: `ROUTE-${String(routeCounter).padStart(2, '0')}`,
         routeName,
@@ -1153,8 +1508,15 @@ export function buildAddressBasedRoster(params: {
         geometrySource: 'address_estimate',
         optimizedStopIds: stops.map((s) => s.employeeId),
         isManualOrder: false,
-        sequenceMethod: tripType === 'pickup' ? 'locality_pickup' : 'locality_drop',
-      });
+        sequenceMethod:
+          tripType === 'pickup'
+            ? 'locality_pickup'
+            : femaleFirstPolicy
+            ? 'locality_drop_female_first'
+            : 'locality_drop',
+      };
+      computeRouteDropPolicyMeta(builtRoute, femaleFirstPolicy);
+      routes.push(builtRoute);
       routeCounter += 1;
     }
   }
@@ -1166,6 +1528,8 @@ export function buildAddressBasedRoster(params: {
       ? 'hybrid'
       : 'address_provisional';
 
+  const policySummary = computeRosterPolicySummary(routes, femaleFirstPolicy);
+
   return {
     routes,
     unassigned,
@@ -1174,5 +1538,7 @@ export function buildAddressBasedRoster(params: {
     routingMode,
     gpsEmployeeCount,
     addressEstimateCount,
+    femaleFirstPolicy,
+    policySummary,
   };
 }

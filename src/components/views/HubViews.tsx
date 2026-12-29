@@ -24,7 +24,9 @@ import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/apiClient.ts';
 import { formatTime12Hour } from '../../lib/i18n.ts';
 import { CAB_TYPES } from '../../lib/optimizer.ts';
-import type { CabCategoryName } from '../../lib/types.ts';
+import { resolveStopDropPriority } from '../../lib/addressRouting.ts';
+import { RouteSortingPanel } from '../RouteSortingPanel.tsx';
+import type { CabCategoryName, EmployeeDropPriorityOverride, EmployeeFull, RouteSortMode } from '../../lib/types.ts';
 import {
   buildAllocationReportRows,
   buildEmployeeReportRows,
@@ -154,6 +156,8 @@ export const RoutesAndMapView: React.FC = () => {
     restoreOptimizedOrder,
     recalculateRouteSequence,
     changeRouteCapacity,
+    sortRosterRoutes,
+    updateStopDropPriority,
     refreshWorkspace,
     showToast,
     setView,
@@ -175,6 +179,13 @@ export const RoutesAndMapView: React.FC = () => {
     newSeats: 4 | 6;
     message: string;
     proposedSplitSizes: number[];
+  } | null>(null);
+  const [sortBusyMode, setSortBusyMode] = useState<string | null>(null);
+  const [sortOverwriteConfirm, setSortOverwriteConfirm] = useState<{
+    mode: Exclude<RouteSortMode, 'manual'>;
+    routeId?: string;
+    message: string;
+    manualRouteNames: string[];
   } | null>(null);
 
   const office = activeRoster
@@ -340,6 +351,32 @@ export const RoutesAndMapView: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Recalculate failed.', 'error');
     } finally {
       setRecalcRouteId(null);
+    }
+  };
+
+  const handleSortRoutes = async (
+    mode: Exclude<RouteSortMode, 'manual'>,
+    routeId?: string,
+    force = false
+  ) => {
+    if (!activeRoster || sortBusyMode) return;
+    setSortBusyMode(mode);
+    try {
+      const res = await sortRosterRoutes(activeRoster.id, mode, routeId, force);
+      if (res.requiresConfirmOverwrite) {
+        setSortOverwriteConfirm({
+          mode,
+          routeId,
+          message: res.message || 'Some routes have manual stop edits. Re-sorting will overwrite them.',
+          manualRouteNames: res.manualRouteNames || [],
+        });
+      } else {
+        setSortOverwriteConfirm(null);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sorting failed.', 'error');
+    } finally {
+      setSortBusyMode(null);
     }
   };
 
@@ -524,7 +561,12 @@ export const RoutesAndMapView: React.FC = () => {
           <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Excel Roster
         </button>
         <button
-          onClick={() => exportCabWiseRosterPdf(activeRoster, activeCompany?.name || 'SmartCab')}
+          onClick={() =>
+            exportCabWiseRosterPdf(activeRoster, activeCompany?.name || 'SmartCab', {
+              cin: activeCompany?.cin,
+              officeAddress: office?.address,
+            })
+          }
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
         >
           <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> PDF Cab-wise Roster
@@ -554,6 +596,21 @@ export const RoutesAndMapView: React.FC = () => {
           <Printer className="h-3.5 w-3.5 text-slate-600" /> Print View
         </button>
       </div>
+
+      {/* Route Sorting Panel */}
+      <RouteSortingPanel
+        tripType={activeRoster.tripType}
+        femaleFirstEnabled={activeRoster.femaleFirstPolicy !== false}
+        disabled={activeRoster.status !== 'draft'}
+        busyMode={sortBusyMode}
+        onSort={(mode) => void handleSortRoutes(mode)}
+        overwriteConfirm={sortOverwriteConfirm}
+        onConfirmOverwrite={() => {
+          if (!sortOverwriteConfirm) return;
+          void handleSortRoutes(sortOverwriteConfirm.mode, sortOverwriteConfirm.routeId, true);
+        }}
+        onCancelOverwrite={() => setSortOverwriteConfirm(null)}
+      />
 
       {/* Main Split View: Cab Cards + Interactive Map */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -657,6 +714,12 @@ export const RoutesAndMapView: React.FC = () => {
                   <div className="mt-2 flex items-center gap-1.5 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     Route exceeds passenger capacity ({rt.stops.length}/{rt.capacity}). Move a stop to another cab.
+                  </div>
+                )}
+                {rt.tripType === 'drop' && rt.hasPolicyViolation && (
+                  <div className="mt-2 flex items-center gap-1.5 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    Drop order violates Female-First, Male-Last policy. Use Gender Priority or Optimized Road to fix.
                   </div>
                 )}
 
@@ -765,78 +828,125 @@ export const RoutesAndMapView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Numbered Stops */}
+                {/* Numbered Stops with Grouped Drop Policy Headers */}
                 <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
                   {rt.stops.map((s, idx) => {
                     const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
                     const stopKey = `${rt.id}:${s.employeeId}`;
                     const isStopDropTarget = dropTargetStopKey === stopKey;
+                    const isDrop = rt.tripType === 'drop';
+                    const dp = resolveStopDropPriority(s);
+                    const prevDp = idx > 0 ? resolveStopDropPriority(rt.stops[idx - 1]) : null;
+                    const showHdr = isDrop && dp !== prevDp;
+                    const isLast = isDrop && (s.isLastDrop || idx === rt.stops.length - 1);
                     return (
-                      <div
-                        key={s.employeeId}
-                        draggable={activeRoster.status === 'draft'}
-                        onDragStart={() => setDragState({ employeeId: s.employeeId, fromRouteId: rt.id })}
-                        onDragOver={(ev) => {
-                          if (activeRoster.status !== 'draft' || !dragState) return;
-                          if (dragState.fromRouteId === rt.id && dragState.employeeId !== s.employeeId) {
-                            ev.preventDefault();
-                            ev.stopPropagation();
-                            setDropTargetStopKey(stopKey);
-                          }
-                        }}
-                        onDragLeave={() => {
-                          if (dropTargetStopKey === stopKey) setDropTargetStopKey(null);
-                        }}
-                        onDrop={(ev) => {
-                          if (
-                            activeRoster.status === 'draft' &&
-                            dragState &&
-                            dragState.fromRouteId === rt.id &&
-                            dragState.employeeId !== s.employeeId
-                          ) {
-                            ev.preventDefault();
-                            ev.stopPropagation();
-                            moveStopToPositionInRoute(activeRoster.id, rt.id, dragState.employeeId, s.employeeId);
+                      <React.Fragment key={s.employeeId}>
+                        {showHdr && (
+                          <div
+                            className={`px-2 py-1 text-[10px] font-bold tracking-wider ${
+                              dp === 'female_first'
+                                ? 'bg-pink-50 text-pink-900'
+                                : dp === 'male_last'
+                                ? 'bg-slate-100 text-[#0B1F3A]'
+                                : 'bg-amber-50 text-amber-900'
+                            }`}
+                          >
+                            {dp === 'female_first'
+                              ? 'FEMALE EMPLOYEE DROPS'
+                              : dp === 'male_last'
+                              ? 'MALE EMPLOYEE DROPS'
+                              : 'GENDER REVIEW NEEDED'}
+                          </div>
+                        )}
+                        <div
+                          draggable={activeRoster.status === 'draft'}
+                          onDragStart={() => setDragState({ employeeId: s.employeeId, fromRouteId: rt.id })}
+                          onDragOver={(ev) => {
+                            if (activeRoster.status !== 'draft' || !dragState) return;
+                            if (dragState.fromRouteId === rt.id && dragState.employeeId !== s.employeeId) {
+                              ev.preventDefault();
+                              ev.stopPropagation();
+                              setDropTargetStopKey(stopKey);
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (dropTargetStopKey === stopKey) setDropTargetStopKey(null);
+                          }}
+                          onDrop={(ev) => {
+                            if (
+                              activeRoster.status === 'draft' &&
+                              dragState &&
+                              dragState.fromRouteId === rt.id &&
+                              dragState.employeeId !== s.employeeId
+                            ) {
+                              ev.preventDefault();
+                              ev.stopPropagation();
+                              moveStopToPositionInRoute(activeRoster.id, rt.id, dragState.employeeId, s.employeeId);
+                              setDragState(null);
+                              setDropTargetStopKey(null);
+                            }
+                          }}
+                          onDragEnd={() => {
                             setDragState(null);
+                            setDropTargetRouteId(null);
                             setDropTargetStopKey(null);
-                          }
-                        }}
-                        onDragEnd={() => {
-                          setDragState(null);
-                          setDropTargetRouteId(null);
-                          setDropTargetStopKey(null);
-                        }}
-                        className={`flex items-start justify-between gap-2 py-2 text-xs ${
-                          isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
-                        } ${
-                          activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing' : ''
-                        }`}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="flex items-start gap-1.5 min-w-0">
-                          {activeRoster.status === 'draft' && (
-                            <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
-                              <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
-                              <span>{s.employeeName}</span>
-                              {(s.phone || s.mobileMasked) && (
-                                <span className="text-[10px] font-normal text-slate-500">{s.phone || s.mobileMasked}</span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-600 break-words">
-                              {s.originalAddress || `${s.locality}, ${s.city}`}
-                            </div>
-                            <div className="font-mono text-[10px] text-slate-500">
-                              {isEst
-                                ? `Address-based estimate · Window: ${formatTime12Hour(s.etaTime)}`
-                                : `Home→Office: ${s.directDistanceKm !== undefined ? `${s.directDistanceKm} km / ` : ''}${s.directDurationMin} min · ${formatTime12Hour(s.etaTime)}${
-                                    s.etaDate !== activeRoster.rosterDate ? ` (next day, ${s.etaDate})` : ''
-                                  }`}
+                          }}
+                          className={`flex items-start justify-between gap-2 py-2 text-xs ${
+                            isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
+                          } ${
+                            activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing' : ''
+                          }`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-start gap-1.5 min-w-0">
+                            {activeRoster.status === 'draft' && (
+                              <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
+                                <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
+                                <span>{s.employeeName}</span>
+                                {isLast && (
+                                  <span className="rounded bg-[#0B1F3A] px-1.5 py-0 text-[9px] font-bold text-[#F5C518]">
+                                    LAST DROP
+                                  </span>
+                                )}
+                                {isDrop && activeRoster.status === 'draft' && (
+                                  <select
+                                    aria-label={`Gender for ${s.employeeName}`}
+                                    value={s.gender || ''}
+                                    onChange={(e) => {
+                                      void updateStopDropPriority(
+                                        activeRoster.id,
+                                        rt.id,
+                                        s.employeeId,
+                                        e.target.value as EmployeeFull['gender'],
+                                        'auto' as EmployeeDropPriorityOverride
+                                      );
+                                    }}
+                                    className="rounded border border-slate-200 bg-white px-1 py-0 text-[10px] font-medium text-slate-700"
+                                  >
+                                    <option value="">Review</option>
+                                    <option value="female">Female</option>
+                                    <option value="male">Male</option>
+                                  </select>
+                                )}
+                                {(s.phone || s.mobileMasked) && (
+                                  <span className="text-[10px] font-normal text-slate-500">{s.phone || s.mobileMasked}</span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-600 break-words">
+                                {s.originalAddress || `${s.locality}, ${s.city}`}
+                              </div>
+                              <div className="font-mono text-[10px] text-slate-500">
+                                {isEst
+                                  ? `Address-based estimate · Window: ${formatTime12Hour(s.etaTime)}`
+                                  : `Home→Office: ${s.directDistanceKm !== undefined ? `${s.directDistanceKm} km / ` : ''}${s.directDurationMin} min · ${formatTime12Hour(s.etaTime)}${
+                                      s.etaDate !== activeRoster.rosterDate ? ` (next day, ${s.etaDate})` : ''
+                                    }`}
+                              </div>
                             </div>
                           </div>
-                        </div>
                         {activeRoster.status === 'draft' && (
                           <div className="flex shrink-0 items-center gap-1">
                             <button
@@ -876,7 +986,8 @@ export const RoutesAndMapView: React.FC = () => {
                             </button>
                           </div>
                         )}
-                      </div>
+                        </div>
+                      </React.Fragment>
                     );
                   })}
                 </div>

@@ -19,15 +19,19 @@ import { isUsableForRouting } from './src/lib/locationStatus.ts';
 import {
   buildAddressBasedRoster,
   computeCabGroupCapacities,
+  computeRosterPolicySummary,
+  computeRouteDropPolicyMeta,
   extractAddressLocation,
   getCabCategoryForSeats,
   getCabSeatLabel,
   optimizeStopSequenceExact,
   orderProvisionalStopsForTrip,
+  resolveEmployeeDropPriority,
+  sortRouteStopsByMode,
   splitZoneIntoBalancedGroups,
 } from './src/lib/addressRouting.ts';
 import { addMinutesToDateAndTime, parseTimeToMinutes, ROUTE_COLORS } from './src/lib/optimizer.ts';
-import type { CabRoute, CabSelectionMode, EmployeeFull, EmployeeVerificationStatus, Office, RoutePlanningMode, Shift } from './src/lib/types.ts';
+import type { CabRoute, CabSelectionMode, EmployeeFull, EmployeeVerificationStatus, Office, RoutePlanningMode, RouteSortMode, Shift } from './src/lib/types.ts';
 import {
   MAX_UPLOAD_BYTES,
   parseConsentFlag,
@@ -46,6 +50,7 @@ import {
 import {
   addComplaintDb,
   addNotificationDb,
+  bulkUpdateEmployeeGenderDb,
   bulkUpdateEmployeeShiftDb,
   clearRosterDraftDb,
   completeRouteJobDb,
@@ -667,6 +672,31 @@ app.post('/api/companies/:companyId/employees/bulk-shift', (req, res) => {
     return;
   }
   const updated = bulkUpdateEmployeeShiftDb(companyId, ids, shiftId);
+  res.json({ updated });
+});
+
+app.post('/api/companies/:companyId/employees/bulk-gender', (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const schema = z.object({
+    updates: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          gender: z.enum(['female', 'male', 'other', '']).optional(),
+          dropPriority: z.enum(['auto', 'female_first', 'male_last']).optional(),
+        })
+      )
+      .min(1)
+      .max(500),
+    actorEmail: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid gender update payload.' });
+    return;
+  }
+  const updated = bulkUpdateEmployeeGenderDb(companyId, parsed.data.updates, parsed.data.actorEmail || 'admin');
   res.json({ updated });
 });
 
@@ -2110,6 +2140,7 @@ const generateFromAddressesSchema = z.object({
   cabSelectionMode: z.enum(['4-seater', '6-seater', 'auto']).optional(),
   strictShiftCheck: z.boolean().optional().default(true),
   useGpsWhenAvailable: z.boolean().optional().default(true),
+  femaleFirstPolicy: z.boolean().optional(),
   saveDraft: z.boolean().optional().default(true),
   constraints: z
     .object({
@@ -2158,23 +2189,59 @@ async function optimizeRouteSequenceServer(params: {
   serviceTimePerStopMin: number;
   employeeLookup?: Map<string, EmployeeFull>;
   useGpsWhenAvailable?: boolean;
+  femaleFirstPolicy?: boolean;
 }): Promise<{ osrmOptimized: boolean }> {
-  const { rt, office, shift, rosterDate, serviceTimePerStopMin, employeeLookup, useGpsWhenAvailable = true } = params;
+  const {
+    rt,
+    office,
+    shift,
+    rosterDate,
+    serviceTimePerStopMin,
+    employeeLookup,
+    useGpsWhenAvailable = true,
+    femaleFirstPolicy = true,
+  } = params;
   const startMin = parseTimeToMinutes(shift.startTime);
   const endMin = parseTimeToMinutes(shift.endTime);
   const reportingMin = shift.reportingTime ? parseTimeToMinutes(shift.reportingTime) : startMin - 15;
   const shiftEndMin = shift.crossesMidnight || endMin <= startMin ? endMin + 1440 : endMin;
 
+  // Ensure every stop carries current explicit gender & dropPriority from authoritative employee records
+  if (employeeLookup) {
+    rt.stops = rt.stops.map((s) => {
+      const emp = employeeLookup.get(s.employeeId);
+      const gender = emp ? emp.gender : s.gender;
+      const dropPriority = emp
+        ? resolveEmployeeDropPriority(emp)
+        : resolveEmployeeDropPriority({ gender: s.gender, dropPriority: s.dropPriority === 'unspecified' ? 'auto' : s.dropPriority });
+      return {
+        ...s,
+        gender,
+        dropPriority,
+        needsGenderReview: dropPriority === 'unspecified',
+      };
+    });
+  }
+
   const officeHasGps = isValidCoord(office.lat, office.lng);
   const allStopsHaveGps = rt.stops.length > 0 && rt.stops.every((s) => isValidCoord(s.lat, s.lng));
+  const stopPriorities = rt.stops.map((s) =>
+    resolveEmployeeDropPriority({
+      gender: s.gender,
+      dropPriority: s.dropPriority === 'unspecified' ? 'auto' : s.dropPriority,
+    })
+  );
 
   if (useGpsWhenAvailable && officeHasGps && allStopsHaveGps) {
     try {
       const points = [{ lat: office.lat, lng: office.lng }, ...rt.stops.map((s) => ({ lat: s.lat!, lng: s.lng! }))];
       const matrix = await fetchOsrmMatrix(points);
       if (matrix.provider === 'osrm' && matrix.distancesKm.length === points.length) {
-        // 1. Run exact asymmetric open-path TSP independently for pickup vs drop
-        const exact = optimizeStopSequenceExact(matrix, rt.stops.length, rt.tripType, serviceTimePerStopMin);
+        // 1. Run exact asymmetric open-path TSP independently for pickup vs drop (female-first when enabled!)
+        const exact = optimizeStopSequenceExact(matrix, rt.stops.length, rt.tripType, serviceTimePerStopMin, {
+          dropPolicy: rt.tripType === 'drop' && femaleFirstPolicy ? 'female_first_male_last' : 'standard',
+          stopPriorities,
+        });
         const reorderedStops = exact.order.map((origIdx, newIdx) => ({
           ...rt.stops[origIdx],
           sequence: newIdx + 1,
@@ -2236,9 +2303,11 @@ async function optimizeRouteSequenceServer(params: {
           rt.totalDistanceKm = geo.distanceKm;
           rt.totalDurationMin = Math.max(1, geo.durationMin);
           rt.routingMode = 'gps';
-          rt.sequenceMethod = 'osrm_exact_tsp';
+          rt.sequenceMethod =
+            rt.tripType === 'drop' && femaleFirstPolicy ? 'osrm_female_first_tsp' : 'osrm_exact_tsp';
           rt.optimizedStopIds = rt.stops.map((s) => s.employeeId);
           rt.isManualOrder = false;
+          computeRouteDropPolicyMeta(rt, femaleFirstPolicy);
           return { osrmOptimized: true };
         }
       }
@@ -2247,7 +2316,7 @@ async function optimizeRouteSequenceServer(params: {
     }
   }
 
-  // Honest address-based provisional ordering (independent for pickup vs drop)
+  // Honest address-based provisional ordering (independent for pickup vs drop, female-first when enabled!)
   if (employeeLookup && rt.stops.length > 0) {
     const wrapped = rt.stops.map((stop) => {
       const existingEmp = employeeLookup.get(stop.employeeId);
@@ -2256,6 +2325,8 @@ async function optimizeRouteSequenceServer(params: {
         companyId: office.companyId,
         employeeCode: stop.employeeCode,
         name: stop.employeeName,
+        gender: stop.gender,
+        dropPriority: stop.dropPriority === 'unspecified' ? 'auto' : stop.dropPriority,
         officeId: office.id,
         shiftId: shift.id,
         serviceType: rt.tripType,
@@ -2276,7 +2347,7 @@ async function optimizeRouteSequenceServer(params: {
       };
       return { stop, emp: empObj, parsed: extractAddressLocation(empObj) };
     });
-    const ordered = orderProvisionalStopsForTrip(wrapped, rt.tripType);
+    const ordered = orderProvisionalStopsForTrip(wrapped, rt.tripType, { femaleFirst: femaleFirstPolicy });
     rt.stops = ordered.map((item, idx) => {
       const stopTime =
         rt.tripType === 'pickup'
@@ -2302,19 +2373,26 @@ async function optimizeRouteSequenceServer(params: {
   rt.geometrySource = 'address_estimate';
   rt.totalDistanceKm = 0;
   rt.totalDurationMin = 0;
-  rt.sequenceMethod = rt.tripType === 'pickup' ? 'locality_pickup' : 'locality_drop';
+  rt.sequenceMethod =
+    rt.tripType === 'pickup'
+      ? 'locality_pickup'
+      : femaleFirstPolicy
+      ? 'locality_drop_female_first'
+      : 'locality_drop';
   rt.optimizedStopIds = rt.stops.map((s) => s.employeeId);
   rt.isManualOrder = false;
+  computeRouteDropPolicyMeta(rt, femaleFirstPolicy);
   return { osrmOptimized: false };
 }
 
-function recomputeRosterRollups(routes: CabRoute[]) {
+function recomputeRosterRollups(routes: CabRoute[], femaleFirstPolicy = true) {
   for (const rt of routes) {
     if (rt.routingMode === 'gps' && rt.geometrySource !== 'osrm') {
       rt.routingMode = 'address_provisional';
     }
     rt.utilizationPercent = rt.capacity > 0 ? Math.min(100, Math.round((rt.stops.length / rt.capacity) * 100)) : 0;
   }
+  const policySummary = computeRosterPolicySummary(routes, femaleFirstPolicy);
   const routingMode: RoutePlanningMode =
     routes.length > 0 && routes.every((r) => r.routingMode === 'gps' && r.geometrySource === 'osrm')
       ? 'gps'
@@ -2324,7 +2402,7 @@ function recomputeRosterRollups(routes: CabRoute[]) {
   const totalDistanceKm = Number(routes.reduce((s, r) => s + (r.totalDistanceKm || 0), 0).toFixed(2));
   const totalDurationMin = Math.round(routes.reduce((s, r) => s + (r.totalDurationMin || 0), 0));
   const assignedEmployees = routes.reduce((s, r) => s + r.stops.length, 0);
-  return { routingMode, totalDistanceKm, totalDurationMin, assignedEmployees };
+  return { routingMode, totalDistanceKm, totalDurationMin, assignedEmployees, policySummary };
 }
 
 app.post('/api/rosters/generate-from-addresses', async (req, res) => {
@@ -2361,6 +2439,8 @@ app.post('/api/rosters/generate-from-addresses', async (req, res) => {
 
   const cabSelectionMode: CabSelectionMode =
     p.cabSelectionMode || (p.preferredMaxGroupSize !== undefined && p.preferredMaxGroupSize <= 4 ? '4-seater' : 'auto');
+  const femaleFirstPolicy =
+    p.femaleFirstPolicy !== undefined ? p.femaleFirstPolicy : (ws.company.settings?.femaleFirstDropPolicy ?? true);
 
   // Never mutate stored employee GPS; strip coords only in-memory if user disabled GPS mode.
   const planningEmployees = p.useGpsWhenAvailable
@@ -2400,6 +2480,7 @@ app.post('/api/rosters/generate-from-addresses', async (req, res) => {
       cabSelectionMode,
       preferredMaxGroupSize: p.preferredMaxGroupSize,
       strictShiftCheck: p.strictShiftCheck,
+      femaleFirstPolicy,
       constraints,
     });
 
@@ -2423,6 +2504,7 @@ app.post('/api/rosters/generate-from-addresses', async (req, res) => {
               serviceTimePerStopMin: constraints.serviceTimePerStopMin,
               employeeLookup: empLookup,
               useGpsWhenAvailable: true,
+              femaleFirstPolicy,
             })
           )
         );
@@ -2430,7 +2512,7 @@ app.post('/api/rosters/generate-from-addresses', async (req, res) => {
       }
     }
 
-    const rollups = recomputeRosterRollups(built.routes);
+    const rollups = recomputeRosterRollups(built.routes, femaleFirstPolicy);
 
     const now = new Date().toISOString();
     const versionNumber = getNextRosterVersionDb(p.companyId, office.id, shift.id, p.rosterDate, p.tripType);
@@ -2446,16 +2528,27 @@ app.post('/api/rosters/generate-from-addresses', async (req, res) => {
       rosterDate: p.rosterDate,
       tripType: p.tripType,
       cabSelectionMode,
+      femaleFirstPolicy,
+      policySummary: rollups.policySummary,
       status: 'draft' as const,
       versionNumber,
       routingMode: rollups.routingMode,
       routingProvider:
         rollups.routingMode === 'gps'
-          ? 'OSRM Road Matrix + Exact Asymmetric TSP'
+          ? femaleFirstPolicy && p.tripType === 'drop'
+            ? 'OSRM Road Matrix + Female-First Asymmetric TSP'
+            : 'OSRM Road Matrix + Exact Asymmetric TSP'
           : rollups.routingMode === 'hybrid'
-          ? 'Hybrid (OSRM Exact TSP + Address-based Provisional)'
+          ? femaleFirstPolicy && p.tripType === 'drop'
+            ? 'Hybrid (OSRM Female-First TSP + Address Provisional)'
+            : 'Hybrid (OSRM Exact TSP + Address-based Provisional)'
+          : femaleFirstPolicy && p.tripType === 'drop'
+          ? 'Address-Based Provisional (Female-First Drop Policy)'
           : 'Address-Based Provisional Routing (No GPS Required)',
-      solverEngine: 'SmartCab Locality Grouping + Asymmetric Stop Optimizer',
+      solverEngine:
+        femaleFirstPolicy && p.tripType === 'drop'
+          ? 'SmartCab Locality Grouping + Female-First Asymmetric Drop Optimizer'
+          : 'SmartCab Locality Grouping + Asymmetric Stop Optimizer',
       totalEmployees: built.totalEmployees,
       assignedEmployees: rollups.assignedEmployees,
       totalDistanceKm: rollups.totalDistanceKm,
@@ -2478,6 +2571,9 @@ app.post('/api/rosters/generate-from-addresses', async (req, res) => {
         unassignedCount: built.unassigned.length,
         totalRoutes: built.routes.length,
         cabSelectionMode,
+        femaleFirstPolicy,
+        missingGenderCount: rollups.policySummary.missingGenderCount,
+        policySummary: rollups.policySummary,
         routingMode: rollups.routingMode,
         gpsEmployeeCount: built.gpsEmployeeCount,
         addressEstimateCount: built.addressEstimateCount,
@@ -2536,6 +2632,7 @@ app.post('/api/companies/:companyId/rosters/:rosterId/recalculate-sequence', asy
     return;
   }
 
+  const rosterFemaleFirst = roster.femaleFirstPolicy !== undefined ? roster.femaleFirstPolicy : (ws.company.settings?.femaleFirstDropPolicy ?? true);
   for (const rt of targetRoutes) {
     if (rt.isManualOrder && !parsed.data.force) {
       skippedManualRouteIds.push(rt.id);
@@ -2549,13 +2646,16 @@ app.post('/api/companies/:companyId/rosters/:rosterId/recalculate-sequence', asy
       serviceTimePerStopMin: roster.constraints?.serviceTimePerStopMin ?? 2,
       employeeLookup: empLookup,
       useGpsWhenAvailable: true,
+      femaleFirstPolicy: rosterFemaleFirst,
     });
     recalculatedRouteIds.push(rt.id);
   }
 
-  const rollups = recomputeRosterRollups(roster.routes);
+  const rollups = recomputeRosterRollups(roster.routes, rosterFemaleFirst);
   const saved = saveRosterDb({
     ...roster,
+    femaleFirstPolicy: rosterFemaleFirst,
+    policySummary: rollups.policySummary,
     routingMode: rollups.routingMode,
     totalDistanceKm: rollups.totalDistanceKm,
     totalDurationMin: rollups.totalDurationMin,
@@ -2564,6 +2664,182 @@ app.post('/api/companies/:companyId/rosters/:rosterId/recalculate-sequence', asy
   });
 
   res.json({ roster: saved, recalculatedRouteIds, skippedManualRouteIds });
+});
+
+// Interactive Route Sorting Panel endpoint: sorts actual saved SQLite stop records!
+app.post('/api/companies/:companyId/rosters/:rosterId/sort-route', async (req, res) => {
+  const companyId = req.params.companyId;
+  if (!assertTenant(req, res, companyId)) return;
+  const schema = z.object({
+    routeId: z.string().optional(),
+    sortMode: z.enum(['optimized', 'locality', 'direction', 'gender_priority', 'shift']),
+    force: z.boolean().optional().default(false),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid sort request.' });
+    return;
+  }
+
+  const ws = getCompanyWorkspace(companyId);
+  if (!ws) {
+    res.status(404).json({ error: 'Company not found.' });
+    return;
+  }
+  const roster = ws.rosters.find((r) => r.id === req.params.rosterId);
+  if (!roster) {
+    res.status(404).json({ error: 'Roster not found.' });
+    return;
+  }
+  if (roster.status === 'approved' || roster.status === 'locked') {
+    res.status(409).json({
+      error: `Cannot re-sort routes on an ${roster.status} roster. Create a new draft version first.`,
+    });
+    return;
+  }
+  const office = ws.offices.find((o) => o.id === roster.officeId) || ws.offices[0];
+  const shift = ws.shifts.find((s) => s.id === roster.shiftId) || ws.shifts[0];
+  if (!office || !shift) {
+    res.status(400).json({ error: 'Office or shift configuration missing for this roster.' });
+    return;
+  }
+
+  const targetRoutes = roster.routes.filter((rt) => !parsed.data.routeId || rt.id === parsed.data.routeId);
+  if (parsed.data.routeId && targetRoutes.length === 0) {
+    res.status(404).json({ error: 'Route not found in roster.' });
+    return;
+  }
+
+  const manualTargets = targetRoutes.filter((rt) => rt.isManualOrder);
+  if (manualTargets.length > 0 && !parsed.data.force) {
+    res.json({
+      requiresConfirmOverwrite: true,
+      manualRouteIds: manualTargets.map((r) => r.id),
+      manualRouteNames: manualTargets.map((r) => r.routeName || r.routeLabel),
+      message: `${manualTargets.length === 1 ? manualTargets[0].routeName : `${manualTargets.length} routes`} have manual stop edits. Re-sorting will replace your manual order.`,
+    });
+    return;
+  }
+
+  const empLookup = new Map(ws.employees.map((e) => [e.id, e]));
+  const rosterFemaleFirst =
+    roster.femaleFirstPolicy !== undefined
+      ? roster.femaleFirstPolicy
+      : (ws.company.settings?.femaleFirstDropPolicy ?? true);
+  const serviceTimePerStopMin = roster.constraints?.serviceTimePerStopMin ?? 2;
+  const startMin = parseTimeToMinutes(shift.startTime);
+  const endMin = parseTimeToMinutes(shift.endTime);
+  const reportingMin = shift.reportingTime ? parseTimeToMinutes(shift.reportingTime) : startMin - 15;
+  const shiftEndMin = shift.crossesMidnight || endMin <= startMin ? endMin + 1440 : endMin;
+
+  for (const rt of targetRoutes) {
+    if (parsed.data.sortMode === 'optimized') {
+      await optimizeRouteSequenceServer({
+        rt,
+        office,
+        shift,
+        rosterDate: roster.rosterDate,
+        serviceTimePerStopMin,
+        employeeLookup: empLookup,
+        useGpsWhenAvailable: true,
+        femaleFirstPolicy: rosterFemaleFirst,
+      });
+      continue;
+    }
+
+    // Refresh gender/dropPriority from authoritative employee records before sorting
+    const wrapped = rt.stops.map((stop) => {
+      const existingEmp = empLookup.get(stop.employeeId);
+      const gender = existingEmp ? existingEmp.gender : stop.gender;
+      const dropPriority = existingEmp
+        ? resolveEmployeeDropPriority(existingEmp)
+        : resolveEmployeeDropPriority({ gender: stop.gender, dropPriority: stop.dropPriority === 'unspecified' ? 'auto' : stop.dropPriority });
+      const hydratedStop = { ...stop, gender, dropPriority, needsGenderReview: dropPriority === 'unspecified' };
+      const empObj: EmployeeFull = existingEmp || {
+        id: stop.employeeId,
+        companyId,
+        employeeCode: stop.employeeCode,
+        name: stop.employeeName,
+        gender,
+        dropPriority: dropPriority === 'unspecified' ? 'auto' : dropPriority,
+        officeId: office.id,
+        shiftId: shift.id,
+        serviceType: rt.tripType,
+        status: 'active',
+        city: stop.city || office.city,
+        locality: stop.locality,
+        geocodeStatus: 'pending',
+        address: {
+          employeeId: stop.employeeId,
+          companyId,
+          addressLine: stop.originalAddress || stop.locality,
+          city: stop.city || office.city,
+          state: office.state || '',
+          pinCode: '',
+          mobile: stop.phone || '',
+          email: '',
+        },
+      };
+      return { stop: hydratedStop, parsed: extractAddressLocation(empObj) };
+    });
+
+    const sorted = sortRouteStopsByMode(
+      wrapped,
+      parsed.data.sortMode as Exclude<RouteSortMode, 'optimized' | 'manual'>,
+      rt.tripType,
+      rosterFemaleFirst
+    );
+
+    rt.stops = sorted.map((item, idx) => {
+      const stopTime =
+        rt.tripType === 'pickup'
+          ? addMinutesToDateAndTime(roster.rosterDate, reportingMin, -(sorted.length - idx) * serviceTimePerStopMin)
+          : addMinutesToDateAndTime(roster.rosterDate, shiftEndMin, (idx + 1) * serviceTimePerStopMin);
+      return {
+        ...item.stop,
+        sequence: idx + 1,
+        etaTime: rt.geometrySource === 'osrm' ? item.stop.etaTime : stopTime.time,
+        etaDate: rt.geometrySource === 'osrm' ? item.stop.etaDate : stopTime.date,
+      };
+    });
+
+    // Clear stale OSRM geometry if stop order actually changed on a GPS route
+    const orderChanged =
+      rt.optimizedStopIds &&
+      rt.optimizedStopIds.join(',') !== rt.stops.map((s) => s.employeeId).join(',');
+    if (orderChanged && rt.geometrySource === 'osrm') {
+      rt.geometry = [];
+      rt.geometrySource = 'address_estimate';
+      rt.routingMode = 'address_provisional';
+      rt.totalDistanceKm = 0;
+      rt.totalDurationMin = 0;
+    }
+
+    rt.isManualOrder = false;
+    rt.sequenceMethod =
+      parsed.data.sortMode === 'gender_priority' && rt.tripType === 'drop'
+        ? 'locality_drop_female_first'
+        : rt.tripType === 'pickup'
+        ? 'locality_pickup'
+        : rosterFemaleFirst
+        ? 'locality_drop_female_first'
+        : 'locality_drop';
+    computeRouteDropPolicyMeta(rt, rosterFemaleFirst);
+  }
+
+  const rollups = recomputeRosterRollups(roster.routes, rosterFemaleFirst);
+  const saved = saveRosterDb({
+    ...roster,
+    femaleFirstPolicy: rosterFemaleFirst,
+    policySummary: rollups.policySummary,
+    routingMode: rollups.routingMode,
+    totalDistanceKm: rollups.totalDistanceKm,
+    totalDurationMin: rollups.totalDurationMin,
+    assignedEmployees: rollups.assignedEmployees,
+    updatedAt: new Date().toISOString(),
+  });
+
+  res.json({ roster: saved, sortMode: parsed.data.sortMode, sortedRouteIds: targetRoutes.map((r) => r.id) });
 });
 
 // Change a route's cab capacity between 4-Seater and 6-Seater with explicit confirmation before splitting 5-6 pax routes
@@ -2691,6 +2967,10 @@ app.post('/api/companies/:companyId/rosters/:rosterId/change-route-capacity', as
         utilizationPercent: Math.min(100, Math.round((grp.length / 4) * 100)),
         isManualOrder: false,
       };
+      const rosterFemaleFirst =
+        roster.femaleFirstPolicy !== undefined
+          ? roster.femaleFirstPolicy
+          : (ws.company.settings?.femaleFirstDropPolicy ?? true);
       await optimizeRouteSequenceServer({
         rt: newRoute,
         office,
@@ -2699,14 +2979,21 @@ app.post('/api/companies/:companyId/rosters/:rosterId/change-route-capacity', as
         serviceTimePerStopMin: roster.constraints?.serviceTimePerStopMin ?? 2,
         employeeLookup: empLookup,
         useGpsWhenAvailable: true,
+        femaleFirstPolicy: rosterFemaleFirst,
       });
       replacementRoutes.push(newRoute);
     }
 
     roster.routes.splice(rtIdx, 1, ...replacementRoutes);
-    const rollups = recomputeRosterRollups(roster.routes);
+    const rosterFemaleFirstSplit =
+      roster.femaleFirstPolicy !== undefined
+        ? roster.femaleFirstPolicy
+        : (ws.company.settings?.femaleFirstDropPolicy ?? true);
+    const rollups = recomputeRosterRollups(roster.routes, rosterFemaleFirstSplit);
     const saved = saveRosterDb({
       ...roster,
+      femaleFirstPolicy: rosterFemaleFirstSplit,
+      policySummary: rollups.policySummary,
       routingMode: rollups.routingMode,
       totalDistanceKm: rollups.totalDistanceKm,
       totalDurationMin: rollups.totalDurationMin,
@@ -2732,9 +3019,15 @@ app.post('/api/companies/:companyId/rosters/:rosterId/change-route-capacity', as
   }
   rt.utilizationPercent = Math.min(100, Math.round((rt.stops.length / newSeats) * 100));
 
-  const rollups = recomputeRosterRollups(roster.routes);
+  const rosterFemaleFirst =
+    roster.femaleFirstPolicy !== undefined
+      ? roster.femaleFirstPolicy
+      : (ws.company.settings?.femaleFirstDropPolicy ?? true);
+  const rollups = recomputeRosterRollups(roster.routes, rosterFemaleFirst);
   const saved = saveRosterDb({
     ...roster,
+    femaleFirstPolicy: rosterFemaleFirst,
+    policySummary: rollups.policySummary,
     routingMode: rollups.routingMode,
     totalDistanceKm: rollups.totalDistanceKm,
     totalDurationMin: rollups.totalDurationMin,

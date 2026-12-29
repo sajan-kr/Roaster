@@ -23,8 +23,9 @@ import {
 } from '../../lib/exports.ts';
 
 export const ReportsView: React.FC = () => {
-  const { activeCompany, employees, rosters, activeRoster, setView } = useApp();
+  const { activeCompany, offices, employees, rosters, activeRoster, setView } = useApp();
   const companyName = activeCompany?.name || 'SmartCab';
+  const hqOffice = offices.find((o) => o.id === activeRoster?.officeId) || offices[0];
 
   const cityData = useMemo(() => {
     const counts = new Map<string, number>();
@@ -62,7 +63,12 @@ export const ReportsView: React.FC = () => {
       title: 'PDF Cab-wise Roster',
       desc: 'Clean printable roster grouped by cab with vehicle, driver, stop sequence, and IST AM/PM ETAs.',
       disabled: !activeRoster,
-      onPdf: () => activeRoster && exportCabWiseRosterPdf(activeRoster, companyName),
+      onPdf: () =>
+        activeRoster &&
+        exportCabWiseRosterPdf(activeRoster, companyName, {
+          cin: activeCompany?.cin,
+          officeAddress: hqOffice?.address,
+        }),
     },
     {
       title: 'Employee-wise Roster',

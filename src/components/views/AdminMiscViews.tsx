@@ -61,36 +61,120 @@ export const SubscriptionsView: React.FC = () => {
 };
 
 export const SettingsView: React.FC = () => {
-  const { activeCompany, updateCompanySettings, integrations } = useApp();
+  const { activeCompany, offices, updateCompanySettings, integrations } = useApp();
   const [name, setName] = useState(activeCompany?.name || '');
+  const [cin, setCin] = useState(activeCompany?.cin || '');
   const [city, setCity] = useState(activeCompany?.city || '');
   const [email, setEmail] = useState(activeCompany?.contactEmail || '');
+  const [femaleFirstDropPolicy, setFemaleFirstDropPolicy] = useState<boolean>(
+    activeCompany?.settings?.femaleFirstDropPolicy ?? true
+  );
+  const hqOffice = offices.find((o) => o.id === 'off-mohali-hq') || offices[0];
 
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCompany) return;
-    updateCompanySettings(activeCompany.id, { name, city, contactEmail: email });
+    updateCompanySettings(activeCompany.id, {
+      name,
+      cin: cin.trim(),
+      city,
+      contactEmail: email,
+      settings: {
+        maxRideDurationMin: activeCompany.settings?.maxRideDurationMin ?? 90,
+        maxDetourRatio: activeCompany.settings?.maxDetourRatio ?? 1.8,
+        defaultPickupWindowMin: activeCompany.settings?.defaultPickupWindowMin ?? 30,
+        routingProvider: activeCompany.settings?.routingProvider ?? 'osrm',
+        emailNotificationsEnabled: activeCompany.settings?.emailNotificationsEnabled ?? true,
+        whatsappNotificationsEnabled: activeCompany.settings?.whatsappNotificationsEnabled ?? false,
+        currency: activeCompany.settings?.currency ?? 'INR',
+        timezone: activeCompany.settings?.timezone ?? 'Asia/Kolkata',
+        language: activeCompany.settings?.language,
+        femaleFirstDropPolicy,
+      },
+    });
   };
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      <form onSubmit={save} className="rounded-lg border border-slate-200 bg-white p-6 space-y-4 lg:col-span-7">
-        <h2 className="text-base font-bold text-[#0B1F3A]">Company Profile</h2>
+      <form onSubmit={save} className="rounded-lg border border-slate-200 bg-white p-6 space-y-5 lg:col-span-7">
         <div>
-          <label className="block text-xs font-medium text-slate-700">Company Name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <h2 className="text-base font-bold text-[#0B1F3A]">Company &amp; Drop Policy Settings</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Official legal details and default routing rules applied to every new roster.
+          </p>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Legal Company Name</label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#0B1F3A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700">CIN (Corporate Identification Number)</label>
+            <input
+              value={cin}
+              onChange={(e) => setCin(e.target.value)}
+              placeholder="U52293DL2023PTC414387"
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-[#0B1F3A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+          </div>
           <div>
             <label className="block text-xs font-medium text-slate-700">Headquarters City</label>
-            <input value={city} onChange={(e) => setCity(e.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <input
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#0B1F3A] focus:border-[#1D4ED8] focus:outline-none"
+            />
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-slate-700">Transport Desk Email</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-[#0B1F3A] focus:border-[#1D4ED8] focus:outline-none"
+            />
           </div>
         </div>
-        <button type="submit" className="rounded-md bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white cursor-pointer">
+
+        {hqOffice && (
+          <div className="border-t border-slate-200 pt-4">
+            <div className="text-xs font-semibold text-[#0B1F3A]">Primary Office Routing Base</div>
+            <p className="mt-1 text-xs text-slate-600">{hqOffice.address}</p>
+            <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-500">
+              Coordinates: {hqOffice.lat.toFixed(6)}, {hqOffice.lng.toFixed(6)}
+              {hqOffice.verifiedDisplayName ? ` · ${hqOffice.verifiedDisplayName}` : ''}
+            </div>
+          </div>
+        )}
+
+        <div className="border-t border-slate-200 pt-4">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={femaleFirstDropPolicy}
+              onChange={(e) => setFemaleFirstDropPolicy(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0B1F3A] focus:ring-[#1D4ED8]"
+            />
+            <div>
+              <div className="text-xs font-semibold text-[#0B1F3A]">
+                Enable Female-First, Male-Last Night-Shift Drop Policy (Default)
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500 leading-relaxed">
+                On drop trips, every vehicle drops female employees before male employees and keeps a male employee as the final stop whenever any male is assigned. Missing gender values are never guessed and remain flagged for admin review.
+              </p>
+            </div>
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          className="rounded-md bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#162F54] cursor-pointer"
+        >
           Save Settings
         </button>
       </form>
