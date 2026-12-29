@@ -879,7 +879,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Employee Management</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#17243A]">Employee Management</h1>
           <p className="mt-1 text-sm text-slate-600">
             Add, edit, soft-delete, restore, and verify employee pickup addresses with full address change history.
           </p>
@@ -887,9 +887,9 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
           >
-            <Upload className="h-3.5 w-3.5 text-[#1D4ED8]" />
+            <Upload className="h-3.5 w-3.5 text-[#17243A]" />
             Import CSV/Excel
           </button>
           <button
@@ -901,14 +901,14 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
               }
               exportRowsToCsv('smartcab_employees.csv', rows);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
           </button>
           <button
             onClick={() => exportRowsToExcel('smartcab_employees.xlsx', 'Employees', buildExportRows())}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             Export Excel
@@ -922,7 +922,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
           </button>
           <button
             onClick={startNew}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             Add Employee
@@ -937,7 +937,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
           className="rounded-lg border border-slate-200 bg-white p-3 text-left hover:bg-slate-50 cursor-pointer"
         >
           <div className="text-[11px] font-medium text-slate-500">Total</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.total}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{kpis.total}</div>
         </button>
         <button
           onClick={() => { setListTab('active'); setStatusFilter('active'); }}
@@ -969,10 +969,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
         </button>
         <button
           onClick={() => { setListTab('active'); setAssignedFilter(assignedFilter === 'assigned' ? 'all' : 'assigned'); }}
-          className={`rounded-lg border p-3 text-left cursor-pointer ${assignedFilter === 'assigned' ? 'border-[#1D4ED8] bg-blue-50/50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+          className={`rounded-lg border p-3 text-left cursor-pointer ${assignedFilter === 'assigned' ? 'border-[#17243A] bg-blue-50/50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
         >
           <div className="text-[11px] font-medium text-slate-500">Assigned</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#1D4ED8]">{kpis.assigned}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{kpis.assigned}</div>
         </button>
         <button
           onClick={() => { setListTab('active'); setAssignedFilter(assignedFilter === 'unassigned' ? 'all' : 'unassigned'); }}
@@ -989,7 +989,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
           <button
             onClick={() => setListTab('active')}
             className={`rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer ${
-              listTab === 'active' ? 'bg-[#1D4ED8] text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              listTab === 'active' ? 'bg-[#17243A] text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             Directory ({employees.length})
@@ -997,7 +997,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
           <button
             onClick={() => setListTab('deleted')}
             className={`rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer ${
-              listTab === 'deleted' ? 'bg-[#1D4ED8] text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              listTab === 'deleted' ? 'bg-[#17243A] text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             Deleted ({deletedEmployees.length})
@@ -1009,7 +1009,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
             <button
               onClick={() => void handleAuditCoordinates()}
               disabled={auditing || employees.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
             >
               {auditing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
               Audit Coordinates
@@ -1017,7 +1017,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
             <button
               onClick={() => void handleVerifyAllAddresses()}
               disabled={batchRunning || employees.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-50 cursor-pointer"
             >
               {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
               {batchRunning ? 'Verifying...' : 'Verify All Addresses'}
@@ -1030,7 +1030,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
       {batchProgress && (batchRunning || batchProgress.done > 0) && (
         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-semibold text-[#0B1F3A]">
+            <div className="font-semibold text-[#17243A]">
               {batchRunning
                 ? `Verifying ${Math.min(batchProgress.done + 1, batchProgress.total)} of ${batchProgress.total}: ${batchProgress.currentName}`
                 : `Last batch finished: ${batchProgress.done}/${batchProgress.total} processed`}
@@ -1060,7 +1060,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
           </div>
           <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-blue-100">
             <div
-              className="h-full bg-[#1D4ED8] transition-all"
+              className="h-full bg-[#17243A] transition-all"
               style={{ width: `${batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}%` }}
             />
           </div>
@@ -1088,7 +1088,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
             <div className="mt-3 space-y-2.5 max-h-[280px] overflow-y-auto">
               {duplicateGroups.map((grp, gIdx) => (
                 <div key={`${grp.label}-${gIdx}`} className="rounded-lg border border-amber-200 bg-white p-3">
-                  <div className="font-semibold text-[#0B1F3A] mb-1.5">
+                  <div className="font-semibold text-[#17243A] mb-1.5">
                     {grp.label} <span className="font-normal text-amber-700">· {grp.reason} ({grp.members.length} records)</span>
                   </div>
                   <div className="divide-y divide-slate-100">
@@ -1133,7 +1133,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search name, phone, ID, address..."
-              className="w-60 rounded-md border border-slate-300 pl-8 pr-3 py-2 text-xs focus:border-[#0B1F3A] focus:outline-none"
+              className="w-60 rounded-md border border-slate-300 pl-8 pr-3 py-2 text-xs focus:border-[#17243A] focus:outline-none"
             />
           </div>
 
@@ -1209,7 +1209,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
         {listTab === 'active' && selectedIds.length > 0 && (
           <div className="flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs">
-            <span className="font-semibold text-[#0B1F3A]">{selectedIds.length} selected</span>
+            <span className="font-semibold text-[#17243A]">{selectedIds.length} selected</span>
             <select
               value={bulkShiftId || shifts[0]?.id || ''}
               onChange={(e) => setBulkShiftId(e.target.value)}
@@ -1230,7 +1230,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   showToast(err instanceof Error ? err.message : 'Bulk update failed.', 'error');
                 }
               }}
-              className="rounded bg-[#0B1F3A] px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
+              className="rounded bg-[#17243A] px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
             >
               Assign Shift
             </button>
@@ -1256,7 +1256,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   showToast(err instanceof Error ? err.message : 'Bulk gender update failed.', 'error');
                 }
               }}
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
             >
               Set Gender
             </button>
@@ -1301,7 +1301,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                       />
                     </td>
                     <td className="py-3 pr-4">
-                      <div className="font-semibold text-[#0B1F3A]">{emp.name}</div>
+                      <div className="font-semibold text-[#17243A]">{emp.name}</div>
                       <div className="font-mono text-[11px] text-slate-500">
                         {formatEmployeeIdDisplay(emp.employeeCode)}
                         {emp.address?.mobile ? ` · ${emp.address.mobile}` : ''}
@@ -1320,7 +1320,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                       <div className="font-medium">{shiftMap.get(emp.shiftId) || '-'}</div>
                       <div className="text-[11px] text-slate-500">
                         {assignment ? (
-                          <span className="font-semibold text-[#1D4ED8]">{assignment.routeLabel} ({assignment.vehicleNumber})</span>
+                          <span className="font-semibold text-[#17243A]">{assignment.routeLabel} ({assignment.vehicleNumber})</span>
                         ) : (
                           'Unassigned'
                         )}
@@ -1366,20 +1366,20 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                         <button
                           onClick={() => setViewing(emp)}
                           title="View Details"
-                          className="rounded border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 hover:text-[#0B1F3A] cursor-pointer"
+                          className="rounded border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 hover:text-[#17243A] cursor-pointer"
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
                         <button
                           onClick={() => void openHistory(emp)}
                           title="Address Change History"
-                          className="rounded border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 hover:text-[#0B1F3A] cursor-pointer"
+                          className="rounded border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 hover:text-[#17243A] cursor-pointer"
                         >
                           <History className="h-3.5 w-3.5" />
                         </button>
                         <button
                           onClick={() => openEditor(emp)}
-                          className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                          className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-[#17243A] hover:bg-slate-50 cursor-pointer"
                         >
                           Edit / Address
                         </button>
@@ -1462,11 +1462,11 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
       {/* Soft Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-bold text-[#0B1F3A]">Delete Employee?</h3>
+            <h3 className="text-base font-bold text-[#17243A]">Delete Employee?</h3>
             <p className="mt-2 text-xs text-slate-600 leading-relaxed">
-              Move <span className="font-semibold text-[#0B1F3A]">{deleteTarget.name}</span> ({deleteTarget.employeeCode}) to the <span className="font-semibold">Deleted</span> tab?
+              Move <span className="font-semibold text-[#17243A]">{deleteTarget.name}</span> ({deleteTarget.employeeCode}) to the <span className="font-semibold">Deleted</span> tab?
               They will be marked inactive and removed from any unlocked active cab routes automatically. You can restore them anytime from the Deleted tab.
             </p>
             <div className="mt-5 flex justify-end gap-2">
@@ -1491,11 +1491,11 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
       {/* Employee Details Drawer/Modal */}
       {viewing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-2xl rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h2 className="text-lg font-bold text-[#0B1F3A]">{viewing.name}</h2>
+                <h2 className="text-lg font-bold text-[#17243A]">{viewing.name}</h2>
                 <div className="font-mono text-xs text-slate-500">
                   {viewing.employeeCode} · {viewing.status.toUpperCase()}
                 </div>
@@ -1506,7 +1506,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
             </div>
             <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1">
-                <div className="font-semibold text-[#0B1F3A]">Contact &amp; Role</div>
+                <div className="font-semibold text-[#17243A]">Contact &amp; Role</div>
                 <div>Mobile: {viewing.address?.mobile || '-'}</div>
                 <div>Alt Mobile: {viewing.address?.alternateMobile || '-'}</div>
                 <div>Email: {viewing.address?.email || '-'}</div>
@@ -1514,7 +1514,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                 <div>Gender: {viewing.gender || '-'}</div>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1">
-                <div className="font-semibold text-[#0B1F3A]">Transport &amp; Shift</div>
+                <div className="font-semibold text-[#17243A]">Transport &amp; Shift</div>
                 <div>Office: {officeMap.get(viewing.officeId) || '-'}</div>
                 <div>Shift: {shiftMap.get(viewing.shiftId) || '-'}</div>
                 <div>Service: {viewing.serviceType}</div>
@@ -1523,7 +1523,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                 <div>Assigned Cab: {assignedMap.get(viewing.id)?.routeLabel || 'Unassigned'}</div>
               </div>
               <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1">
-                <div className="font-semibold text-[#0B1F3A]">Pickup Address &amp; Verification</div>
+                <div className="font-semibold text-[#17243A]">Pickup Address &amp; Verification</div>
                 <div>
                   {[
                     viewing.address?.houseNumber,
@@ -1557,7 +1557,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   setViewing(null);
                   void openHistory(target);
                 }}
-                className="rounded-md border border-slate-300 px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="rounded-md border border-slate-300 px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
                 Address History
               </button>
@@ -1567,7 +1567,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   setViewing(null);
                   openEditor(target);
                 }}
-                className="rounded-md bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] cursor-pointer"
+                className="rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] cursor-pointer"
               >
                 Edit Employee
               </button>
@@ -1578,11 +1578,11 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
       {/* Address Change History Modal */}
       {historyTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between">
               <div>
-                <h2 className="text-base font-bold text-[#0B1F3A]">Address Change History</h2>
+                <h2 className="text-base font-bold text-[#17243A]">Address Change History</h2>
                 <p className="text-xs text-slate-500">
                   {historyTarget.name} ({historyTarget.employeeCode})
                 </p>
@@ -1605,7 +1605,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   {historyRows.map((h) => (
                     <div key={h.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#0B1F3A]">Changed {new Date(h.changedAt).toLocaleString()}</span>
+                        <span className="font-semibold text-[#17243A]">Changed {new Date(h.changedAt).toLocaleString()}</span>
                         <span className="text-[11px] text-slate-500">by {h.changedBy || 'admin'}</span>
                       </div>
                       <div className="text-slate-700">
@@ -1631,11 +1631,11 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
       {/* Bulk CSV/Excel Import Preview Modal */}
       {importModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between">
               <div>
-                <h2 className="text-lg font-bold text-[#0B1F3A]">Preview CSV / Excel Import</h2>
+                <h2 className="text-lg font-bold text-[#17243A]">Preview CSV / Excel Import</h2>
                 <p className="text-xs text-slate-500">
                   {importFileName} · {importRows.length} rows detected. Duplicates are skipped unless you opt in to update existing records.
                 </p>
@@ -1669,7 +1669,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   {importRows.map((r) => (
                     <tr key={r.tempId}>
                       <td className="px-3 py-2 font-mono">{r.employeeCode || 'Auto'}</td>
-                      <td className="px-3 py-2 font-semibold text-[#0B1F3A]">{r.name || '-'}</td>
+                      <td className="px-3 py-2 font-semibold text-[#17243A]">{r.name || '-'}</td>
                       <td className="px-3 py-2 font-mono">{r.phone || '-'}</td>
                       <td className="px-3 py-2 max-w-[260px] truncate">{[r.addressLine, r.city, r.pinCode].filter(Boolean).join(', ')}</td>
                       <td className="px-3 py-2">
@@ -1701,7 +1701,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
               <button
                 onClick={() => void confirmImport()}
                 disabled={importing}
-                className="rounded-md bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 cursor-pointer"
+                className="rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-60 cursor-pointer"
               >
                 {importing ? 'Importing...' : 'Confirm Import'}
               </button>
@@ -1712,12 +1712,12 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
       {/* Add / Edit + Extended Fields + Strict Location Verification & Confirmed Manual Pin Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="max-h-[94vh] w-full max-w-6xl overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-bold text-[#0B1F3A]">
+                  <h2 className="text-lg font-bold text-[#17243A]">
                     {employees.some((x) => x.id === editing.id) ? 'Edit Employee & Address' : 'Add Employee'}
                   </h2>
                   <span className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-semibold ${VERIFICATION_STATUS_STYLES[resolveEmployeeVerificationStatus(editing)]}`}>
@@ -1976,14 +1976,14 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
 
                 {candidates.length > 1 && (
                   <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2.5">
-                    <div className="text-[11px] font-semibold text-[#0B1F3A]">Select matching address candidate:</div>
+                    <div className="text-[11px] font-semibold text-[#17243A]">Select matching address candidate:</div>
                     <div className="max-h-32 space-y-1 overflow-y-auto">
                       {candidates.map((c, idx) => (
                         <button
                           key={`${c.lat}-${c.lng}-${idx}`}
                           type="button"
                           onClick={() => applyCandidateToEditing(c)}
-                          className="flex w-full items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] hover:border-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                          className="flex w-full items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] hover:border-[#17243A] hover:bg-blue-50 cursor-pointer"
                         >
                           <span className="truncate">{c.displayName}</span>
                           <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${VERIFICATION_STATUS_STYLES[c.strictStatus || 'needs_review']}`}>
@@ -2020,7 +2020,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                     type="button"
                     onClick={() => void handleVerifySingle()}
                     disabled={verifyingOne}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3 py-2 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white cursor-pointer disabled:opacity-60"
                   >
                     {verifyingOne ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
                     {verifyingOne ? 'Verifying...' : 'Verify Address'}
@@ -2038,7 +2038,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                   <button
                     type="submit"
                     disabled={saving}
-                    className="rounded-md bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
+                    className="rounded-md bg-[#17243A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
                   >
                     {saving ? 'Saving...' : 'Save Employee'}
                   </button>
@@ -2064,7 +2064,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                 />
                 {pendingManualPin && (
                   <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs space-y-2">
-                    <div className="font-semibold text-[#0B1F3A]">
+                    <div className="font-semibold text-[#17243A]">
                       Confirm Manual Pickup Pin ({pendingManualPin.lat.toFixed(6)}, {pendingManualPin.lng.toFixed(6)})
                     </div>
                     <div className="text-[11px] text-slate-600">
@@ -2076,7 +2076,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialAddOpen = f
                       <button
                         type="button"
                         onClick={confirmManualPin}
-                        className="rounded-md bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                        className="rounded-md bg-[#17243A] px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
                       >
                         Confirm Manual Pin (Manually Verified)
                       </button>

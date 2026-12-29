@@ -81,7 +81,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
       bounds.push([office.lat, office.lng]);
       const officeIcon = L.divIcon({
         className: 'smartcab-marker-icon',
-        html: `<div style="background:#0B1F3A;color:#F59E0B;border:2px solid #F59E0B;width:30px;height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;box-shadow:0 2px 8px rgba(0,0,0,0.3);">HQ</div>`,
+        html: `<div style="background:#17243A;color:#F59E0B;border:2px solid #F59E0B;width:30px;height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;box-shadow:0 2px 8px rgba(0,0,0,0.3);">HQ</div>`,
         iconSize: [30, 30],
         iconAnchor: [15, 15],
       });
@@ -127,19 +127,19 @@ export const RouteMap: React.FC<RouteMapProps> = ({
             ? dp === 'female_first'
               ? '#BE185D'
               : dp === 'male_last'
-              ? '#0F172A'
+              ? '#17243A'
               : '#B45309'
             : '#FFFFFF';
           const bgFill = isDrop
             ? dp === 'female_first'
               ? '#9D174D'
               : dp === 'male_last'
-              ? '#0B1F3A'
+              ? '#17243A'
               : '#D97706'
             : route.color;
           const size = selectedRouteId === route.id ? 26 : 22;
           const lastBadge = isLast
-            ? `<span style="position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:#0B1F3A;color:#F5C518;border:1px solid #F5C518;font-size:8px;font-weight:800;padding:0 4px;border-radius:3px;white-space:nowrap;">LAST</span>`
+            ? `<span style="position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:#17243A;color:#F4BC36;border:1px solid #F4BC36;font-size:8px;font-weight:800;padding:0 4px;border-radius:3px;white-space:nowrap;">LAST</span>`
             : '';
           const stopIcon = L.divIcon({
             className: 'smartcab-marker-icon',
@@ -177,7 +177,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
             : vStatus === 'locality_verified'
             ? '#0D9488'
             : vStatus === 'manually_verified'
-            ? '#1D4ED8'
+            ? '#17243A'
             : vStatus === 'approximate'
             ? '#D97706'
             : vStatus === 'failed'
@@ -213,7 +213,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
       bounds.push([pickedCoords.lat, pickedCoords.lng]);
       const pinIcon = L.divIcon({
         className: 'smartcab-marker-icon',
-        html: `<div style="background:#D97706;color:#0B1F3A;border:2px solid #0B1F3A;width:26px;height:26px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,0.35);cursor:${pickMode ? 'grab' : 'default'};">+</div>`,
+        html: `<div style="background:#D97706;color:#17243A;border:2px solid #17243A;width:26px;height:26px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,0.35);cursor:${pickMode ? 'grab' : 'default'};">+</div>`,
         iconSize: [26, 26],
         iconAnchor: [13, 13],
       });
@@ -248,7 +248,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
         className={`w-full ${heightClass} ${pickMode ? 'cursor-crosshair' : ''}`}
       />
       {pickMode && (
-        <div className="pointer-events-none absolute top-3 left-3 z-[400] rounded-md bg-[#0B1F3A] px-3 py-1.5 text-xs font-medium text-white shadow">
+        <div className="pointer-events-none absolute top-3 left-3 z-[400] rounded-md bg-[#17243A] px-3 py-1.5 text-xs font-medium text-white shadow">
           Click map or drag the pin to set exact GPS coordinates
         </div>
       )}

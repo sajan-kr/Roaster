@@ -1022,7 +1022,7 @@ export const SmartUploadView: React.FC = () => {
       {/* Top Mode & Tab Strip */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h2 className="text-lg font-bold text-[#0B1F3A]">Smart Upload &amp; Generate Roster</h2>
+          <h2 className="text-lg font-bold text-[#17243A]">Smart Upload &amp; Generate Roster</h2>
           <p className="mt-0.5 text-xs text-slate-600">
             Upload employee screenshots, PDFs, or spreadsheets — review extracted records, verify road locations, and generate optimized cab routes.
           </p>
@@ -1032,8 +1032,8 @@ export const SmartUploadView: React.FC = () => {
             onClick={() => setActiveTab('workflow')}
             className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
               activeTab === 'workflow'
-                ? 'bg-[#0B1F3A] text-white'
-                : 'border border-slate-300 bg-white text-slate-700 hover:border-[#0B1F3A]'
+                ? 'bg-[#17243A] text-white'
+                : 'border border-slate-300 bg-white text-slate-700 hover:border-[#17243A]'
             }`}
           >
             <UploadCloud className="h-3.5 w-3.5" />
@@ -1043,8 +1043,8 @@ export const SmartUploadView: React.FC = () => {
             onClick={() => setActiveTab('history')}
             className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
               activeTab === 'history'
-                ? 'bg-[#0B1F3A] text-white'
-                : 'border border-slate-300 bg-white text-slate-700 hover:border-[#0B1F3A]'
+                ? 'bg-[#17243A] text-white'
+                : 'border border-slate-300 bg-white text-slate-700 hover:border-[#17243A]'
             }`}
           >
             <History className="h-3.5 w-3.5" />
@@ -1058,7 +1058,7 @@ export const SmartUploadView: React.FC = () => {
         <section className="rounded-lg border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
             <div>
-              <h3 className="text-sm font-bold text-[#0B1F3A]">Uploaded Document History</h3>
+              <h3 className="text-sm font-bold text-[#17243A]">Uploaded Document History</h3>
               <p className="text-xs text-slate-500">
                 Scoped to {activeCompany?.name || 'active company'}. Only metadata and extraction counts are stored — raw documents stay in memory during processing.
               </p>
@@ -1068,7 +1068,7 @@ export const SmartUploadView: React.FC = () => {
               <select
                 value={retentionPolicy}
                 onChange={(e) => setRetentionPolicy(e.target.value as RetentionPolicy)}
-                className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-[#0B1F3A]"
+                className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-[#17243A]"
               >
                 <option value="7d">7 days</option>
                 <option value="30d">30 days</option>
@@ -1087,7 +1087,7 @@ export const SmartUploadView: React.FC = () => {
               </p>
               <button
                 onClick={() => setActiveTab('workflow')}
-                className="mt-4 rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="mt-4 rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 Start Smart Upload
               </button>
@@ -1112,7 +1112,7 @@ export const SmartUploadView: React.FC = () => {
                   {documentUploads.map((rec) => (
                     <tr key={rec.id}>
                       <td className="py-3 pr-3">
-                        <div className="font-semibold text-[#0B1F3A]">{rec.fileName}</div>
+                        <div className="font-semibold text-[#17243A]">{rec.fileName}</div>
                         <div className="text-[11px] text-slate-500 font-mono">
                           {formatFileSize(rec.fileSizeBytes)}
                           {rec.pagesDetected ? ` · ${rec.pagesDetected}p` : ''}
@@ -1126,7 +1126,7 @@ export const SmartUploadView: React.FC = () => {
                         {new Date(rec.uploadedAt).toLocaleString()}
                       </td>
                       <td className="py-3 pr-3 text-slate-600">{rec.uploadedBy}</td>
-                      <td className="py-3 pr-3 font-medium capitalize text-[#0B1F3A]">
+                      <td className="py-3 pr-3 font-medium capitalize text-[#17243A]">
                         <span
                           className={
                             rec.status === 'failed'
@@ -1208,9 +1208,9 @@ export const SmartUploadView: React.FC = () => {
                     onClick={() => clickable && setStep(s.id)}
                     className={`flex w-full items-center gap-2 rounded-md border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
                       active
-                        ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white cursor-pointer'
+                        ? 'border-[#17243A] bg-[#17243A] text-white cursor-pointer'
                         : completed
-                        ? 'border-slate-300 bg-white text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer'
+                        ? 'border-slate-300 bg-white text-[#17243A] hover:border-[#17243A] cursor-pointer'
                         : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
                     }`}
                   >
@@ -1261,12 +1261,12 @@ export const SmartUploadView: React.FC = () => {
                       onClick={() => setUploadMode(m.id)}
                       className={`rounded-lg border p-4 text-left transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
-                          : 'border-slate-200 bg-white text-[#0B1F3A] hover:border-[#0B1F3A]'
+                          ? 'border-[#17243A] bg-[#17243A] text-white'
+                          : 'border-slate-200 bg-white text-[#17243A] hover:border-[#17243A]'
                       }`}
                     >
                       <div className="flex items-center gap-2 text-sm font-bold">
-                        <Icon className={`h-4 w-4 ${active ? 'text-[#F59E0B]' : 'text-[#0B1F3A]'}`} />
+                        <Icon className={`h-4 w-4 ${active ? 'text-[#F59E0B]' : 'text-[#17243A]'}`} />
                         {m.title}
                       </div>
                       <p className={`mt-1 text-xs ${active ? 'text-slate-200' : 'text-slate-600'}`}>
@@ -1306,11 +1306,11 @@ export const SmartUploadView: React.FC = () => {
                   className={`rounded-lg border-2 border-dashed p-10 text-center transition-colors ${
                     isDragging
                       ? 'border-[#F59E0B] bg-amber-50/40'
-                      : 'border-slate-300 bg-[#F8FAFC]'
+                      : 'border-slate-300 bg-[#F4F6F9]'
                   }`}
                 >
-                  <UploadCloud className="mx-auto h-8 w-8 text-[#0B1F3A]" />
-                  <p className="mt-3 text-sm font-semibold text-[#0B1F3A]">
+                  <UploadCloud className="mx-auto h-8 w-8 text-[#17243A]" />
+                  <p className="mt-3 text-sm font-semibold text-[#17243A]">
                     Drag &amp; drop multiple files here, or browse from your device
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
@@ -1332,14 +1332,14 @@ export const SmartUploadView: React.FC = () => {
                     />
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+                      className="rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
                     >
                       Select Files
                     </button>
                     {uploadMode === 'spreadsheet' && (
                       <button
                         onClick={downloadSampleEmployeeTemplate}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#17243A] hover:border-[#17243A] cursor-pointer"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download Sample Excel Template
@@ -1355,10 +1355,10 @@ export const SmartUploadView: React.FC = () => {
                       type="checkbox"
                       checked={consentConfirmed}
                       onChange={(e) => setConsentConfirmed(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 accent-[#0B1F3A]"
+                      className="mt-0.5 h-4 w-4 accent-[#17243A]"
                     />
                     <span>
-                      <strong className="text-[#0B1F3A]">Privacy &amp; authorization confirmation:</strong> I am authorized to process these employee transportation records for{' '}
+                      <strong className="text-[#17243A]">Privacy &amp; authorization confirmation:</strong> I am authorized to process these employee transportation records for{' '}
                       {activeCompany?.name || 'this company'} using server-side document OCR (zero server retention; raw files are not stored in the database).
                     </span>
                   </label>
@@ -1369,7 +1369,7 @@ export const SmartUploadView: React.FC = () => {
               {queue.length > 0 && (
                 <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="text-sm font-bold text-[#0B1F3A]">
+                    <h3 className="text-sm font-bold text-[#17243A]">
                       Upload Queue ({queue.length})
                     </h3>
                     <div className="flex items-center gap-2">
@@ -1378,7 +1378,7 @@ export const SmartUploadView: React.FC = () => {
                         <select
                           value={retentionPolicy}
                           onChange={(e) => setRetentionPolicy(e.target.value as RetentionPolicy)}
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-[#0B1F3A]"
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-[#17243A]"
                         >
                           <option value="7d">7 days</option>
                           <option value="30d">30 days</option>
@@ -1389,7 +1389,7 @@ export const SmartUploadView: React.FC = () => {
                       <button
                         disabled={isProcessingBatch}
                         onClick={() => handleExtractAll()}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-4 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white disabled:opacity-50 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-4 py-2 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white disabled:opacity-50 cursor-pointer"
                       >
                         {isProcessingBatch ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1418,7 +1418,7 @@ export const SmartUploadView: React.FC = () => {
                         {queue.map((item) => (
                           <tr key={item.id}>
                             <td className="py-3 pr-3">
-                              <div className="font-semibold text-[#0B1F3A]">{item.file.name}</div>
+                              <div className="font-semibold text-[#17243A]">{item.file.name}</div>
                               {item.error && (
                                 <div className="mt-0.5 text-[11px] text-red-700">{item.error}</div>
                               )}
@@ -1455,7 +1455,7 @@ export const SmartUploadView: React.FC = () => {
                                     ? 'text-red-700'
                                     : item.status === 'completed'
                                     ? 'text-emerald-700'
-                                    : 'text-[#0B1F3A]'
+                                    : 'text-[#17243A]'
                                 }
                               >
                                 {item.status}
@@ -1468,7 +1468,7 @@ export const SmartUploadView: React.FC = () => {
                               {item.status === 'failed' && (
                                 <button
                                   onClick={() => handleExtractAll(item.id)}
-                                  className="mr-2 inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                                  className="mr-2 inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-[#17243A] hover:bg-slate-50 cursor-pointer"
                                 >
                                   <RefreshCw className="h-3 w-3" />
                                   Retry
@@ -1495,7 +1495,7 @@ export const SmartUploadView: React.FC = () => {
                       <div key={`map-${q.id}`} className="rounded-md border border-slate-200 bg-slate-50 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
                           <div>
-                            <div className="text-xs font-bold text-[#0B1F3A]">
+                            <div className="text-xs font-bold text-[#17243A]">
                               Column Mapping — {q.file.name}
                             </div>
                             <div className="text-[11px] text-slate-500">
@@ -1506,14 +1506,14 @@ export const SmartUploadView: React.FC = () => {
                         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                           {MAPPING_FIELDS.map((field) => (
                             <label key={field.key} className="text-[11px] text-slate-600">
-                              <span className="font-medium text-[#0B1F3A]">
+                              <span className="font-medium text-[#17243A]">
                                 {field.label}
                                 {field.required && <span className="text-red-600"> *</span>}
                               </span>
                               <select
                                 value={q.sheetMapping?.[field.key] || ''}
                                 onChange={(e) => updateSheetMapping(q.id, field.key, e.target.value)}
-                                className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0B1F3A]"
+                                className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#17243A]"
                               >
                                 <option value="">— Ignore —</option>
                                 {(q.sheetHeaders || []).map((h) => (
@@ -1539,11 +1539,11 @@ export const SmartUploadView: React.FC = () => {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <div className="rounded-lg border border-slate-200 bg-white p-3.5">
                   <div className="text-[11px] text-slate-500">Extracted</div>
-                  <div className="font-mono text-xl font-bold text-[#0B1F3A] tabular-nums">{stats.active}</div>
+                  <div className="font-mono text-xl font-bold text-[#17243A] tabular-nums">{stats.active}</div>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-3.5">
                   <div className="text-[11px] text-slate-500">Selected</div>
-                  <div className="font-mono text-xl font-bold text-[#0B1F3A] tabular-nums">{stats.selected}</div>
+                  <div className="font-mono text-xl font-bold text-[#17243A] tabular-nums">{stats.selected}</div>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-3.5">
                   <div className="text-[11px] text-slate-500">Needs Review</div>
@@ -1568,7 +1568,7 @@ export const SmartUploadView: React.FC = () => {
                       onClick={() => setPreviewFilter(f)}
                       className={`rounded px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
                         previewFilter === f
-                          ? 'bg-[#0B1F3A] text-white'
+                          ? 'bg-[#17243A] text-white'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
@@ -1579,14 +1579,14 @@ export const SmartUploadView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={addBlankDraftRow}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add Row
                   </button>
                   <button
                     onClick={handleMergeDuplicates}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     <Merge className="h-3.5 w-3.5" />
                     Merge Duplicates
@@ -1600,7 +1600,7 @@ export const SmartUploadView: React.FC = () => {
                   </button>
                   <button
                     onClick={handleConfirmPreview}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-1.5 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-1.5 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white cursor-pointer"
                   >
                     Confirm &amp; Verify Locations
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1613,12 +1613,12 @@ export const SmartUploadView: React.FC = () => {
                 {/* Left: Source Preview */}
                 <div className="rounded-lg border border-slate-200 bg-white p-4 xl:col-span-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold text-[#0B1F3A]">Source Document</h3>
+                    <h3 className="text-xs font-bold text-[#17243A]">Source Document</h3>
                     {queue.length > 1 && (
                       <select
                         value={activePreviewFile?.id || ''}
                         onChange={(e) => setPreviewFileId(e.target.value)}
-                        className="max-w-[180px] truncate rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-[#0B1F3A]"
+                        className="max-w-[180px] truncate rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-[#17243A]"
                       >
                         {queue.map((q) => (
                           <option key={q.id} value={q.id}>
@@ -1652,7 +1652,7 @@ export const SmartUploadView: React.FC = () => {
                     </object>
                   ) : (
                     <div className="rounded border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700 space-y-2">
-                      <div className="font-semibold text-[#0B1F3A]">{activePreviewFile.file.name}</div>
+                      <div className="font-semibold text-[#17243A]">{activePreviewFile.file.name}</div>
                       <div className="text-slate-500">
                         Spreadsheet · {activePreviewFile.sheetRows?.length || 0} rows ·{' '}
                         {activePreviewFile.sheetHeaders?.length || 0} columns
@@ -1692,8 +1692,8 @@ export const SmartUploadView: React.FC = () => {
                           const inputCls = (field: string) =>
                             `w-full rounded border px-1.5 py-1 text-[11px] focus:outline-none ${
                               isUncertain(field)
-                                ? 'border-amber-400 bg-amber-50 text-[#0B1F3A]'
-                                : 'border-slate-200 bg-white text-[#0B1F3A] focus:border-[#0B1F3A]'
+                                ? 'border-amber-400 bg-amber-50 text-[#17243A]'
+                                : 'border-slate-200 bg-white text-[#17243A] focus:border-[#17243A]'
                             }`;
                           return (
                             <tr
@@ -1706,7 +1706,7 @@ export const SmartUploadView: React.FC = () => {
                                   checked={row.selected}
                                   disabled={row.validationStatus === 'rejected'}
                                   onChange={() => toggleDraftSelection(row.tempId)}
-                                  className="mt-1 h-3.5 w-3.5 accent-[#0B1F3A]"
+                                  className="mt-1 h-3.5 w-3.5 accent-[#17243A]"
                                 />
                               </td>
                               <td className="py-2 pr-2 align-top">
@@ -1832,7 +1832,7 @@ export const SmartUploadView: React.FC = () => {
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">Address Validation &amp; GPS Mapping</h3>
+                  <h3 className="text-sm font-bold text-[#17243A]">Address Validation &amp; GPS Mapping</h3>
                   <p className="text-xs text-slate-600 tabular-nums">
                     {stats.verifiedGeo} of {stats.selected} selected addresses verified ·{' '}
                     {stats.geoNeedsCorrection} pending or needing manual pin verification. GPS coordinates are never guessed.
@@ -1849,7 +1849,7 @@ export const SmartUploadView: React.FC = () => {
                   <button
                     disabled={isGeocoding}
                     onClick={handleBatchGeocode}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#17243A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] disabled:opacity-50 cursor-pointer"
                   >
                     {isGeocoding ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1865,7 +1865,7 @@ export const SmartUploadView: React.FC = () => {
                       commitVerifiedEmployeesToCompany();
                       setStep(4);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-2 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white cursor-pointer"
                   >
                     Save &amp; Configure Roster
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1892,7 +1892,7 @@ export const SmartUploadView: React.FC = () => {
                         .map((d) => (
                           <tr key={d.tempId}>
                             <td className="py-2.5 pr-2">
-                              <div className="font-semibold text-[#0B1F3A]">{d.name || 'Unnamed'}</div>
+                              <div className="font-semibold text-[#17243A]">{d.name || 'Unnamed'}</div>
                               <div className="font-mono text-[10px] text-slate-500">
                                 {d.employeeCode || 'Auto ID'}
                               </div>
@@ -1924,13 +1924,13 @@ export const SmartUploadView: React.FC = () => {
                             <td className="py-2.5 text-right whitespace-nowrap">
                               <button
                                 onClick={() => geocodeSingleDraft(d.tempId)}
-                                className="mr-1.5 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-[#0B1F3A] cursor-pointer"
+                                className="mr-1.5 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-[#17243A] cursor-pointer"
                               >
                                 Geocode
                               </button>
                               <button
                                 onClick={() => openPinModal(d)}
-                                className="rounded border border-[#0B1F3A] px-2 py-1 text-[10px] font-semibold text-[#0B1F3A] hover:bg-[#0B1F3A] hover:text-white cursor-pointer"
+                                className="rounded border border-[#17243A] px-2 py-1 text-[10px] font-semibold text-[#17243A] hover:bg-[#17243A] hover:text-white cursor-pointer"
                               >
                                 Pin
                               </button>
@@ -1944,7 +1944,7 @@ export const SmartUploadView: React.FC = () => {
                 {/* Live Interactive Map */}
                 <div className="rounded-lg border border-slate-200 bg-white p-3 xl:col-span-6">
                   <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#0B1F3A]">Verified Employees Map</span>
+                    <span className="font-bold text-[#17243A]">Verified Employees Map</span>
                     <span className="text-slate-500">
                       {verifiedMapEmployees.length} plotted pin(s)
                     </span>
@@ -1964,7 +1964,7 @@ export const SmartUploadView: React.FC = () => {
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
               <section className="rounded-lg border border-slate-200 bg-white p-6 lg:col-span-8 space-y-5">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">Roster Optimization Parameters</h3>
+                  <h3 className="text-sm font-bold text-[#17243A]">Roster Optimization Parameters</h3>
                   <p className="mt-0.5 text-xs text-slate-600">
                     Routes are calculated using real road distances and driving durations (never grouped by sector numbers or PIN codes alone).
                   </p>
@@ -1972,11 +1972,11 @@ export const SmartUploadView: React.FC = () => {
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Office Destination</span>
+                    <span className="font-semibold text-[#17243A]">Office Destination</span>
                     <select
                       value={selectedOfficeId}
                       onChange={(e) => setSelectedOfficeId(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#17243A]"
                     >
                       {offices.map((o) => (
                         <option key={o.id} value={o.id}>
@@ -1987,11 +1987,11 @@ export const SmartUploadView: React.FC = () => {
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Shift Timing</span>
+                    <span className="font-semibold text-[#17243A]">Shift Timing</span>
                     <select
                       value={selectedShiftId}
                       onChange={(e) => setSelectedShiftId(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#17243A]"
                     >
                       {shifts.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -2007,21 +2007,21 @@ export const SmartUploadView: React.FC = () => {
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Roster Date</span>
+                    <span className="font-semibold text-[#17243A]">Roster Date</span>
                     <input
                       type="date"
                       value={rosterDate}
                       onChange={(e) => setRosterDate(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#17243A]"
                     />
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Trip Direction</span>
+                    <span className="font-semibold text-[#17243A]">Trip Direction</span>
                     <select
                       value={tripType}
                       onChange={(e) => setTripType(e.target.value as 'pickup' | 'drop')}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#17243A]"
                     >
                       <option value="pickup">Pickup (Home → Office)</option>
                       <option value="drop">Drop (Office → Home)</option>
@@ -2029,19 +2029,19 @@ export const SmartUploadView: React.FC = () => {
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Max Ride Duration (min)</span>
+                    <span className="font-semibold text-[#17243A]">Max Ride Duration (min)</span>
                     <input
                       type="number"
                       min={15}
                       max={180}
                       value={maxRideDurationMin}
                       onChange={(e) => setMaxRideDurationMin(Number(e.target.value) || 60)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#17243A]"
                     />
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Max Detour Ratio</span>
+                    <span className="font-semibold text-[#17243A]">Max Detour Ratio</span>
                     <input
                       type="number"
                       step={0.1}
@@ -2049,43 +2049,43 @@ export const SmartUploadView: React.FC = () => {
                       max={3.5}
                       value={maxDetourRatio}
                       onChange={(e) => setMaxDetourRatio(Number(e.target.value) || 1.8)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#17243A]"
                     />
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Buffer Before Reporting (min)</span>
+                    <span className="font-semibold text-[#17243A]">Buffer Before Reporting (min)</span>
                     <input
                       type="number"
                       min={0}
                       max={60}
                       value={bufferBeforeReportingMin}
                       onChange={(e) => setBufferBeforeReportingMin(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#17243A]"
                     />
                   </label>
 
                   <label className="text-xs text-slate-600">
-                    <span className="font-semibold text-[#0B1F3A]">Stop Service Time (min)</span>
+                    <span className="font-semibold text-[#17243A]">Stop Service Time (min)</span>
                     <input
                       type="number"
                       min={0}
                       max={10}
                       value={serviceTimePerStopMin}
                       onChange={(e) => setServiceTimePerStopMin(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#0B1F3A]"
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#17243A]"
                     />
                   </label>
                 </div>
 
                 <label className="block text-xs text-slate-600">
-                  <span className="font-semibold text-[#0B1F3A]">Employee Scope</span>
+                  <span className="font-semibold text-[#17243A]">Employee Scope</span>
                   <select
                     value={rosterScope}
                     onChange={(e) =>
                       setRosterScope(e.target.value as 'batch_only' | 'all_shift_employees')
                     }
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1F3A]"
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#17243A]"
                   >
                     <option value="batch_only">
                       Uploaded &amp; confirmed batch only ({stats.selected} employees)
@@ -2113,7 +2113,7 @@ export const SmartUploadView: React.FC = () => {
                   <button
                     disabled={isOptimizing}
                     onClick={handleGenerateOptimizedRoster}
-                    className="inline-flex items-center gap-2 rounded-md bg-[#F59E0B] px-6 py-3 text-xs font-extrabold tracking-wide text-[#0B1F3A] hover:bg-[#D97706] hover:text-white disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-md bg-[#F59E0B] px-6 py-3 text-xs font-extrabold tracking-wide text-[#17243A] hover:bg-[#D97706] hover:text-white disabled:opacity-60 cursor-pointer"
                   >
                     {isOptimizing ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -2127,15 +2127,15 @@ export const SmartUploadView: React.FC = () => {
 
               {/* Readiness Panel */}
               <aside className="rounded-lg border border-slate-200 bg-white p-6 lg:col-span-4 space-y-4">
-                <h3 className="text-sm font-bold text-[#0B1F3A]">Readiness Summary</h3>
+                <h3 className="text-sm font-bold text-[#17243A]">Readiness Summary</h3>
                 <dl className="space-y-2.5 text-xs">
                   <div className="flex justify-between">
                     <dt className="text-slate-500">Uploaded Documents</dt>
-                    <dd className="font-mono font-semibold text-[#0B1F3A] tabular-nums">{queue.length}</dd>
+                    <dd className="font-mono font-semibold text-[#17243A] tabular-nums">{queue.length}</dd>
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-slate-500">Confirmed Employees</dt>
-                    <dd className="font-mono font-semibold text-[#0B1F3A] tabular-nums">
+                    <dd className="font-mono font-semibold text-[#17243A] tabular-nums">
                       {employeesCommitted ? committedCount : stats.selected}
                     </dd>
                   </div>
@@ -2149,17 +2149,17 @@ export const SmartUploadView: React.FC = () => {
                   </div>
                   <div className="flex justify-between border-t border-slate-100 pt-2.5">
                     <dt className="text-slate-500">Available Vehicles</dt>
-                    <dd className="font-mono font-semibold text-[#0B1F3A] tabular-nums">{availableVehicles.length}</dd>
+                    <dd className="font-mono font-semibold text-[#17243A] tabular-nums">{availableVehicles.length}</dd>
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-slate-500">Total Fleet Seats</dt>
-                    <dd className="font-mono font-semibold text-[#0B1F3A] tabular-nums">
+                    <dd className="font-mono font-semibold text-[#17243A] tabular-nums">
                       {availableVehicles.reduce((a, v) => a + v.capacity, 0)}
                     </dd>
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-slate-500">Routing Engine</dt>
-                    <dd className="text-right font-medium text-[#0B1F3A]">Road Matrix (CVRPTW)</dd>
+                    <dd className="text-right font-medium text-[#17243A]">Road Matrix (CVRPTW)</dd>
                   </div>
                 </dl>
                 {employeesCommitted && (
@@ -2189,7 +2189,7 @@ export const SmartUploadView: React.FC = () => {
                 ].map((m) => (
                   <div key={m.label} className="rounded-lg border border-slate-200 bg-white p-3">
                     <div className="text-[11px] text-slate-500">{m.label}</div>
-                    <div className="mt-0.5 font-mono text-lg font-bold text-[#0B1F3A] tabular-nums">
+                    <div className="mt-0.5 font-mono text-lg font-bold text-[#17243A] tabular-nums">
                       {m.val}
                     </div>
                   </div>
@@ -2199,9 +2199,9 @@ export const SmartUploadView: React.FC = () => {
               {/* Action Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
                 <div className="text-xs text-slate-600">
-                  <span className="font-bold text-[#0B1F3A]">{generatedRoster.rosterDate}</span> ·{' '}
+                  <span className="font-bold text-[#17243A]">{generatedRoster.rosterDate}</span> ·{' '}
                   {generatedRoster.shiftName} · {generatedRoster.tripType.toUpperCase()} · Status:{' '}
-                  <span className="font-semibold capitalize text-[#0B1F3A]">
+                  <span className="font-semibold capitalize text-[#17243A]">
                     {generatedRoster.status}
                   </span>{' '}
                   · {generatedRoster.routingProvider}
@@ -2209,39 +2209,39 @@ export const SmartUploadView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => setStep(2)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     Edit Employee List
                   </button>
                   <button
                     onClick={() => setStep(3)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     Correct Addresses
                   </button>
                   <button
                     onClick={() => setStep(4)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     Regenerate Routes
                   </button>
                   <button
                     onClick={handleExportExcel}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Excel
                   </button>
                   <button
                     onClick={handleExportPdf}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
                     PDF
                   </button>
                   <button
                     onClick={handleExportCsv}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] hover:border-[#0B1F3A] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#17243A] hover:border-[#17243A] cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
                     CSV
@@ -2249,7 +2249,7 @@ export const SmartUploadView: React.FC = () => {
                   {generatedRoster.status !== 'approved' ? (
                     <button
                       onClick={handleApproveRoster}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-4 py-1.5 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-4 py-1.5 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white cursor-pointer"
                     >
                       <ShieldCheck className="h-3.5 w-3.5" />
                       Approve Roster
@@ -2290,8 +2290,8 @@ export const SmartUploadView: React.FC = () => {
                       className={`rounded-lg border p-3.5 text-left transition-colors cursor-pointer ${
                         generatedRoster.totalDistanceKm === alt.totalDistanceKm &&
                         generatedRoster.routes.length === alt.totalCabs
-                          ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
-                          : 'border-slate-200 bg-white text-[#0B1F3A] hover:border-[#0B1F3A]'
+                          ? 'border-[#17243A] bg-[#17243A] text-white'
+                          : 'border-slate-200 bg-white text-[#17243A] hover:border-[#17243A]'
                       }`}
                     >
                       <div className="text-xs font-bold">{alt.name}</div>
@@ -2315,7 +2315,7 @@ export const SmartUploadView: React.FC = () => {
                   />
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-4 xl:col-span-5 space-y-3 max-h-[488px] overflow-y-auto">
-                  <h3 className="text-xs font-bold text-[#0B1F3A]">
+                  <h3 className="text-xs font-bold text-[#17243A]">
                     Cab-wise Routes ({generatedRoster.routes.length})
                   </h3>
                   {generatedRoster.routes.map((rt) => (
@@ -2324,7 +2324,7 @@ export const SmartUploadView: React.FC = () => {
                       onClick={() => setSelectedRouteId(rt.id)}
                       className={`w-full rounded-md border p-3 text-left transition-colors cursor-pointer ${
                         rt.id === selectedRouteId
-                          ? 'border-[#0B1F3A] bg-slate-50'
+                          ? 'border-[#17243A] bg-slate-50'
                           : 'border-slate-200 bg-white hover:border-slate-400'
                       }`}
                     >
@@ -2334,7 +2334,7 @@ export const SmartUploadView: React.FC = () => {
                             className="h-2.5 w-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: rt.color }}
                           />
-                          <span className="font-mono text-xs font-bold text-[#0B1F3A]">
+                          <span className="font-mono text-xs font-bold text-[#17243A]">
                             {rt.routeLabel}
                           </span>
                           <span className="font-mono text-[11px] text-slate-600">
@@ -2356,7 +2356,7 @@ export const SmartUploadView: React.FC = () => {
               {/* Active Cab Stop Sequence */}
               {activeRoute && (
                 <section className="rounded-lg border border-slate-200 bg-white p-5">
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">
+                  <h3 className="text-sm font-bold text-[#17243A]">
                     {activeRoute.routeLabel} Stop Sequence — {activeRoute.vehicleNumber} ({activeRoute.driverName})
                   </h3>
                   <div className="mt-3 overflow-x-auto">
@@ -2375,9 +2375,9 @@ export const SmartUploadView: React.FC = () => {
                       <tbody className="divide-y divide-slate-100">
                         {activeRoute.stops.map((s) => (
                           <tr key={s.employeeId}>
-                            <td className="py-2 pr-3 font-mono text-[#0B1F3A]">{s.sequence}</td>
+                            <td className="py-2 pr-3 font-mono text-[#17243A]">{s.sequence}</td>
                             <td className="py-2 pr-3 font-mono text-slate-600">{s.employeeCode}</td>
-                            <td className="py-2 pr-3 font-medium text-[#0B1F3A]">{s.employeeName}</td>
+                            <td className="py-2 pr-3 font-medium text-[#17243A]">{s.employeeName}</td>
                             <td className="py-2 pr-3 text-slate-600">
                               {s.locality}, {s.city}
                             </td>
@@ -2401,7 +2401,7 @@ export const SmartUploadView: React.FC = () => {
               {/* Unassigned Employees */}
               {generatedRoster.unassigned.length > 0 && (
                 <section className="rounded-lg border border-amber-300 bg-amber-50 p-5">
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">
+                  <h3 className="text-sm font-bold text-[#17243A]">
                     Unassigned Employees ({generatedRoster.unassigned.length})
                   </h3>
                   <div className="mt-3 overflow-x-auto">
@@ -2419,7 +2419,7 @@ export const SmartUploadView: React.FC = () => {
                         {generatedRoster.unassigned.map((u) => (
                           <tr key={u.employeeId}>
                             <td className="py-2 pr-3 font-mono">{u.employeeCode}</td>
-                            <td className="py-2 pr-3 font-medium text-[#0B1F3A]">{u.employeeName}</td>
+                            <td className="py-2 pr-3 font-medium text-[#17243A]">{u.employeeName}</td>
                             <td className="py-2 pr-3">{u.city}</td>
                             <td className="py-2 pr-3 font-mono text-[11px]">{u.reasonCode}</td>
                             <td className="py-2">{u.reasonMessage}</td>
@@ -2437,11 +2437,11 @@ export const SmartUploadView: React.FC = () => {
 
       {/* Manual Map Pin Correction Modal */}
       {pinDraft && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-2xl rounded-lg bg-white p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-sm font-bold text-[#0B1F3A]">
+                <h3 className="text-sm font-bold text-[#17243A]">
                   Pin Location — {pinDraft.name || 'Employee'}
                 </h3>
                 <p className="text-xs text-slate-600">{buildGeocodeQuery(pinDraft)}</p>
@@ -2476,7 +2476,7 @@ export const SmartUploadView: React.FC = () => {
                 </button>
                 <button
                   onClick={saveManualPin}
-                  className="rounded-md bg-[#0B1F3A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+                  className="rounded-md bg-[#17243A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
                 >
                   Save Verified Pin
                 </button>

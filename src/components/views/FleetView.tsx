@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import type { Driver, Vehicle, Vendor } from '../../lib/types.ts';
+import { ConfirmModal } from '../ui/Primitives.tsx';
 
 export const VendorsView: React.FC = () => {
   const { vendors, vehicles, drivers, activeCompanyId, upsertVendor, deleteVendor, showToast } = useApp();
@@ -10,6 +11,8 @@ export const VendorsView: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Vendor | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,7 +46,7 @@ export const VendorsView: React.FC = () => {
         <input value={contactPerson} onChange={(e) => setContactPerson(e.target.value)} placeholder="Contact Person" className="rounded-md border border-slate-300 px-3 py-2 text-xs" />
         <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className="rounded-md border border-slate-300 px-3 py-2 text-xs" />
         <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Dispatch Email" className="rounded-md border border-slate-300 px-3 py-2 text-xs" />
-        <button type="submit" disabled={saving} className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60">
+        <button type="submit" disabled={saving} className="rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60">
           {saving ? 'Saving...' : 'Add Vendor'}
         </button>
       </form>
@@ -56,7 +59,7 @@ export const VendorsView: React.FC = () => {
             <div key={v.id} className="rounded-lg border border-slate-200 bg-white p-5">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">{v.name}</h3>
+                  <h3 className="text-sm font-bold text-[#17243A]">{v.name}</h3>
                   <p className="mt-1 text-xs text-slate-600">
                     {[v.contactPerson, v.phone, v.email].filter(Boolean).join(' · ') || 'No contact info'}
                   </p>
@@ -65,8 +68,9 @@ export const VendorsView: React.FC = () => {
                   </p>
                 </div>
                 <button
-                  onClick={() => deleteVendor(v.id).catch((err) => showToast(err instanceof Error ? err.message : 'Delete failed.', 'error'))}
-                  className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                  onClick={() => setDeleteTarget(v)}
+                  title="Delete vendor"
+                  className="rounded p-1.5 text-slate-400 hover:bg-[#FDF0F0] hover:text-[#D9534F] cursor-pointer"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -75,11 +79,32 @@ export const VendorsView: React.FC = () => {
           );
         })}
         {vendors.length === 0 && (
-          <div className="col-span-full rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+          <div className="col-span-full rounded-lg border border-dashed border-[#E3E8EF] bg-white p-6 text-center text-xs text-[#697586]">
             No vendors registered yet. You can add vehicles and drivers directly without a vendor or add a vendor above.
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Vendor?"
+        message={`Remove "${deleteTarget?.name || ''}" from the transport vendor list?`}
+        confirmLabel="Delete Vendor"
+        busy={deleting}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setDeleting(true);
+          try {
+            await deleteVendor(deleteTarget.id);
+            setDeleteTarget(null);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Delete failed.', 'error');
+          } finally {
+            setDeleting(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };
@@ -237,10 +262,10 @@ export const VehiclesView: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] font-medium text-slate-500">Total Cabs</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.total}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{kpis.total}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] font-medium text-slate-500">Available</div>
@@ -248,21 +273,21 @@ export const VehiclesView: React.FC = () => {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] font-medium text-slate-500">Assigned</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#1D4ED8]">{kpis.assigned}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{kpis.assigned}</div>
         </div>
         <button
           onClick={() => setTypeFilter(typeFilter === '4' ? 'all' : '4')}
-          className={`rounded-lg border p-3 text-left cursor-pointer ${typeFilter === '4' ? 'border-[#1D4ED8] bg-blue-50/40' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+          className={`rounded-lg border p-3 text-left cursor-pointer ${typeFilter === '4' ? 'border-[#17243A] bg-blue-50/40' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
         >
           <div className="text-[11px] font-medium text-slate-500">4-Seater Cabs</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.fourSeaters}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{kpis.fourSeaters}</div>
         </button>
         <button
           onClick={() => setTypeFilter(typeFilter === '6' ? 'all' : '6')}
-          className={`rounded-lg border p-3 text-left cursor-pointer ${typeFilter === '6' ? 'border-[#1D4ED8] bg-blue-50/40' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+          className={`rounded-lg border p-3 text-left cursor-pointer ${typeFilter === '6' ? 'border-[#17243A] bg-blue-50/40' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
         >
           <div className="text-[11px] font-medium text-slate-500">6-Seater Cabs</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{kpis.sixSeaters}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{kpis.sixSeaters}</div>
         </button>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] font-medium text-slate-500">Occupied Seats</div>
@@ -302,13 +327,13 @@ export const VehiclesView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => startNew('4')}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
           >
             + Add 4-Seater Cab
           </button>
           <button
             onClick={() => startNew('6')}
-            className="rounded-md bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+            className="rounded-md bg-[#17243A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
           >
             + Add 6-Seater Cab
           </button>
@@ -340,12 +365,12 @@ export const VehiclesView: React.FC = () => {
               return (
                 <tr key={v.id} className={isBlocked ? 'bg-slate-50/70' : ''}>
                   <td className="px-4 py-3">
-                    <div className="font-mono font-semibold text-[#0B1F3A]">{v.vehicleNumber}</div>
+                    <div className="font-mono font-semibold text-[#17243A]">{v.vehicleNumber}</div>
                     {v.vehicleModel && <div className="text-[11px] text-slate-500">{v.vehicleModel}</div>}
                   </td>
                   <td className="py-3 pr-4 text-slate-700">{v.vehicleType}</td>
                   <td className="py-3 pr-4 text-right">
-                    <div className="font-mono font-semibold tabular-nums text-[#0B1F3A]">{pax} pax</div>
+                    <div className="font-mono font-semibold tabular-nums text-[#17243A]">{pax} pax</div>
                     <div className="text-[10px] text-slate-500">
                       {v.includesDriverInCapacity ? `(${v.capacity} incl. driver)` : 'excl. driver'}
                     </div>
@@ -386,7 +411,7 @@ export const VehiclesView: React.FC = () => {
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         onClick={() => setEditing({ ...v })}
-                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
                       >
                         Edit
                       </button>
@@ -417,9 +442,9 @@ export const VehiclesView: React.FC = () => {
 
       {/* Add / Edit Cab Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-xl rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-bold text-[#0B1F3A]">
+            <h3 className="text-base font-bold text-[#17243A]">
               {vehicles.some((x) => x.id === editing.id) ? 'Edit Cab / Vehicle' : 'Add Cab / Vehicle'}
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -491,10 +516,10 @@ export const VehiclesView: React.FC = () => {
                   className="mt-0.5"
                 />
                 <span>
-                  <span className="font-semibold text-[#0B1F3A]">Seat count includes the driver seat.</span>{' '}
+                  <span className="font-semibold text-[#17243A]">Seat count includes the driver seat.</span>{' '}
                   <span className="text-slate-600">
                     Effective passenger capacity for routing:{' '}
-                    <span className="font-mono font-bold text-[#1D4ED8]">{getPassengerSeats(editing)} employees</span>.
+                    <span className="font-mono font-bold text-[#17243A]">{getPassengerSeats(editing)} employees</span>.
                   </span>
                 </span>
               </label>
@@ -591,7 +616,7 @@ export const VehiclesView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-md bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
+                  className="rounded-md bg-[#17243A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
                 >
                   {saving ? 'Saving...' : 'Save Cab'}
                 </button>
@@ -603,11 +628,11 @@ export const VehiclesView: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-bold text-[#0B1F3A]">Delete Cab?</h3>
+            <h3 className="text-base font-bold text-[#17243A]">Delete Cab?</h3>
             <p className="mt-2 text-xs text-slate-600">
-              Remove <span className="font-mono font-semibold text-[#0B1F3A]">{deleteTarget.vehicleNumber}</span> ({deleteTarget.vehicleType}) from your fleet? To temporarily exclude a cab from routing, set its status to Maintenance or Disabled instead.
+              Remove <span className="font-mono font-semibold text-[#17243A]">{deleteTarget.vehicleNumber}</span> ({deleteTarget.vehicleType}) from your fleet? To temporarily exclude a cab from routing, set its status to Maintenance or Disabled instead.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -639,6 +664,8 @@ export const DriversView: React.FC = () => {
   const [vendorId, setVendorId] = useState('');
   const [licenseStatus, setLicenseStatus] = useState<Driver['licenseStatus']>('verified');
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Driver | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -681,7 +708,7 @@ export const DriversView: React.FC = () => {
           <option value="pending">Pending Verification</option>
           <option value="expired">Expired</option>
         </select>
-        <button type="submit" disabled={saving} className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60">
+        <button type="submit" disabled={saving} className="rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60">
           {saving ? 'Saving...' : 'Add Driver'}
         </button>
       </form>
@@ -702,7 +729,7 @@ export const DriversView: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {drivers.map((d) => (
               <tr key={d.id}>
-                <td className="px-4 py-3 font-semibold text-[#0B1F3A]">{d.name}</td>
+                <td className="px-4 py-3 font-semibold text-[#17243A]">{d.name}</td>
                 <td className="py-3 pr-4 font-mono text-slate-700">{d.phone}</td>
                 <td className="py-3 pr-4 text-slate-700">{d.vendorId ? vendorMap.get(d.vendorId) || 'Direct' : 'Direct'}</td>
                 <td className="py-3 pr-4 font-mono text-slate-700">{d.assignedVehicleId ? vehMap.get(d.assignedVehicleId) || '-' : 'Unassigned'}</td>
@@ -722,7 +749,11 @@ export const DriversView: React.FC = () => {
                   </button>
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <button onClick={() => deleteDriver(d.id).catch((err) => showToast(err instanceof Error ? err.message : 'Delete failed.', 'error'))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer">
+                  <button
+                    onClick={() => setDeleteTarget(d)}
+                    title="Delete driver"
+                    className="rounded p-1 text-slate-400 hover:bg-[#FDF0F0] hover:text-[#D9534F] cursor-pointer"
+                  >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </td>
@@ -730,7 +761,7 @@ export const DriversView: React.FC = () => {
             ))}
             {drivers.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-8 text-center text-[#697586]">
                   No drivers added yet.
                 </td>
               </tr>
@@ -738,6 +769,27 @@ export const DriversView: React.FC = () => {
           </tbody>
         </table>
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Driver?"
+        message={`Remove driver "${deleteTarget?.name || ''}" from the fleet directory?`}
+        confirmLabel="Delete Driver"
+        busy={deleting}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setDeleting(true);
+          try {
+            await deleteDriver(deleteTarget.id);
+            setDeleteTarget(null);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Delete failed.', 'error');
+          } finally {
+            setDeleting(false);
+          }
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

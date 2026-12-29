@@ -39,6 +39,7 @@ export interface CompanySettings {
   timezone: string;
   language?: 'en' | 'hi';
   femaleFirstDropPolicy?: boolean;
+  defaultCabPreference?: CabSelectionMode;
 }
 
 export interface Company {
@@ -561,6 +562,7 @@ export type AppView =
   | 'super_admin'
   | 'dashboard'
   | 'create_roster'
+  | 'all_rosters'
   | 'employees'
   | 'add_employee'
   | 'address_verification'

@@ -172,7 +172,7 @@ export const OptimizerView: React.FC = () => {
       <section className="rounded-lg border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#0B1F3A]">Optimization Parameters</h2>
+            <h2 className="text-base font-bold text-[#17243A]">Optimization Parameters</h2>
             <p className="text-xs text-slate-600 tabular-nums">
               {eligibleEmployees.length} eligible employees · {availableFleet.length} active vehicles ({totalSeats} seats)
             </p>
@@ -180,7 +180,7 @@ export const OptimizerView: React.FC = () => {
           <button
             onClick={runOptimization}
             disabled={running}
-            className="inline-flex items-center gap-2 rounded-md bg-[#F59E0B] px-5 py-2.5 text-sm font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white transition-colors disabled:opacity-60 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-md bg-[#F59E0B] px-5 py-2.5 text-sm font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white transition-colors disabled:opacity-60 cursor-pointer"
           >
             <RouteIcon className="h-4 w-4" />
             {running ? 'Optimizing Road Routes...' : 'Generate Optimized Roster'}
@@ -242,7 +242,7 @@ export const OptimizerView: React.FC = () => {
                   type="button"
                   onClick={() => setTripType(t)}
                   className={`flex-1 rounded px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer ${
-                    tripType === t ? 'bg-white text-[#0B1F3A] shadow-sm' : 'text-slate-600'
+                    tripType === t ? 'bg-white text-[#17243A] shadow-sm' : 'text-slate-600'
                   }`}
                 >
                   {t}
@@ -264,7 +264,7 @@ export const OptimizerView: React.FC = () => {
         {/* Hard Constraints & Objective Weights */}
         <div className="mt-5 grid grid-cols-1 gap-6 border-t border-slate-200 pt-5 lg:grid-cols-2">
           <div>
-            <h3 className="text-xs font-bold text-[#0B1F3A]">Hard Constraints (Never Violated)</h3>
+            <h3 className="text-xs font-bold text-[#17243A]">Hard Constraints (Never Violated)</h3>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
               <label className="text-xs text-slate-600">
                 Max Ride (min)
@@ -313,7 +313,7 @@ export const OptimizerView: React.FC = () => {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold text-[#0B1F3A]">Objective Weights</h3>
+            <h3 className="text-xs font-bold text-[#17243A]">Objective Weights</h3>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {(
                 [
@@ -333,7 +333,7 @@ export const OptimizerView: React.FC = () => {
                     onChange={(e) =>
                       setWeights({ ...weights, [key]: Number(e.target.value) })
                     }
-                    className="mt-1 w-full accent-[#0B1F3A]"
+                    className="mt-1 w-full accent-[#17243A]"
                   />
                 </label>
               ))}
@@ -353,10 +353,10 @@ export const OptimizerView: React.FC = () => {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
             <div>
-              <span className="font-semibold text-[#0B1F3A]">Routing Provider:</span>{' '}
+              <span className="font-semibold text-[#17243A]">Routing Provider:</span>{' '}
               {resultMeta.routingProvider}
               <span className="mx-2">·</span>
-              <span className="font-semibold text-[#0B1F3A]">Solver:</span> {resultMeta.solverEngine}
+              <span className="font-semibold text-[#17243A]">Solver:</span> {resultMeta.solverEngine}
             </div>
             {resultMeta.matrixNote && <div className="text-slate-500">{resultMeta.matrixNote}</div>}
           </div>
@@ -373,12 +373,12 @@ export const OptimizerView: React.FC = () => {
                   }}
                   className={`rounded-lg border p-5 text-left transition-colors cursor-pointer ${
                     active
-                      ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
-                      : 'border-slate-200 bg-white text-[#0F172A] hover:border-[#0B1F3A]'
+                      ? 'border-[#17243A] bg-[#17243A] text-white'
+                      : 'border-slate-200 bg-white text-[#17243A] hover:border-[#17243A]'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className={`text-sm font-bold ${active ? 'text-[#F59E0B]' : 'text-[#0B1F3A]'}`}>
+                    <span className={`text-sm font-bold ${active ? 'text-[#F59E0B]' : 'text-[#17243A]'}`}>
                       {alt.name}
                     </span>
                     {active && <Check className="h-4 w-4 text-[#F59E0B]" />}
@@ -421,7 +421,7 @@ export const OptimizerView: React.FC = () => {
 
             <div className="flex flex-col rounded-lg border border-slate-200 bg-white p-5 lg:col-span-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-[#0B1F3A]">
+                <h3 className="text-sm font-bold text-[#17243A]">
                   Plan Summary ({activeAlt.totalCabs} cabs)
                 </h3>
                 {selectedRouteId && (
@@ -441,12 +441,12 @@ export const OptimizerView: React.FC = () => {
                     onClick={() => setSelectedRouteId(rt.id === selectedRouteId ? null : rt.id)}
                     className={`w-full rounded-md border p-3 text-left text-xs cursor-pointer ${
                       selectedRouteId === rt.id
-                        ? 'border-[#0B1F3A] bg-slate-50'
+                        ? 'border-[#17243A] bg-slate-50'
                         : 'border-slate-200 hover:bg-slate-50'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-[#0B1F3A]">
+                      <span className="font-mono font-bold text-[#17243A]">
                         <span
                           className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
                           style={{ backgroundColor: rt.color }}
@@ -472,7 +472,7 @@ export const OptimizerView: React.FC = () => {
 
               <button
                 onClick={adoptPlan}
-                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#0B1F3A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#122B4E] cursor-pointer"
+                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#17243A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#122B4E] cursor-pointer"
               >
                 Save as Draft Roster &amp; Review
                 <ArrowRight className="h-4 w-4" />

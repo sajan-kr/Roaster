@@ -130,10 +130,10 @@ export const AddressAutocomplete: React.FC<AddressAutocompleteProps> = ({
           }}
           placeholder={placeholder}
           autoComplete="off"
-          className={`w-full rounded-lg border border-slate-300 bg-white pl-8 pr-8 py-2 text-xs text-[#0B1F3A] focus:border-[#1D4ED8] focus:outline-none ${className}`}
+          className={`w-full rounded-lg border border-slate-300 bg-white pl-8 pr-8 py-2 text-xs text-[#17243A] focus:border-[#17243A] focus:outline-none ${className}`}
         />
         {loading && (
-          <Loader2 className="absolute right-2.5 top-2.5 h-3.5 w-3.5 animate-spin text-[#1D4ED8]" />
+          <Loader2 className="absolute right-2.5 top-2.5 h-3.5 w-3.5 animate-spin text-[#17243A]" />
         )}
       </div>
 
@@ -155,10 +155,10 @@ export const AddressAutocomplete: React.FC<AddressAutocompleteProps> = ({
                   }}
                   className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left text-xs hover:bg-blue-50 cursor-pointer"
                 >
-                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#17243A]" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-[#0B1F3A] leading-snug">{s.displayName}</span>
+                      <span className="font-medium text-[#17243A] leading-snug">{s.displayName}</span>
                       <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${VERIFICATION_STATUS_STYLES[st]}`}>
                         {VERIFICATION_STATUS_LABELS[st]}
                       </span>

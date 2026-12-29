@@ -141,7 +141,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
   const [shiftId, setShiftId] = useState<string>(shifts[1]?.id || shifts[0]?.id || '');
   const [rosterDate, setRosterDate] = useState<string>(getKolkataTodayDate());
   const [tripType, setTripType] = useState<'pickup' | 'drop'>('pickup');
-  const [cabSelectionMode, setCabSelectionMode] = useState<CabSelectionMode>('auto');
+  const [cabSelectionMode, setCabSelectionMode] = useState<CabSelectionMode>(
+    activeCompany?.settings?.defaultCabPreference ?? 'auto'
+  );
   const [strictShiftCheck, setStrictShiftCheck] = useState<boolean>(true);
   const [femaleFirstPolicy, setFemaleFirstPolicy] = useState<boolean>(
     activeCompany?.settings?.femaleFirstDropPolicy ?? true
@@ -593,16 +595,16 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Create Cab Roster</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#17243A]">Create Cab Roster</h1>
           <p className="mt-1 text-sm text-slate-600">
             Generate a complete, editable cab roster directly from employee residential addresses — address verification is optional.
           </p>
         </div>
         <button
           onClick={() => setView('map')}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
-          <RouteIcon className="h-3.5 w-3.5 text-[#1D4ED8]" />
+          <RouteIcon className="h-3.5 w-3.5 text-[#17243A]" />
           Open Saved Rosters ({rosters.length})
         </button>
       </div>
@@ -620,7 +622,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               onClick={() => setStep(s.num)}
               className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
                 isActive
-                  ? 'border-[#1D4ED8] bg-blue-50/70'
+                  ? 'border-[#17243A] bg-blue-50/70'
                   : disabled
                   ? 'border-slate-200 bg-slate-50 opacity-55 cursor-not-allowed'
                   : 'border-slate-200 bg-white hover:border-slate-300 cursor-pointer'
@@ -629,7 +631,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <span
                 className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
                   isActive
-                    ? 'bg-[#1D4ED8] text-white'
+                    ? 'bg-[#17243A] text-white'
                     : isDone
                     ? 'bg-emerald-600 text-white'
                     : 'bg-slate-200 text-slate-700'
@@ -638,7 +640,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 {isDone && !isActive ? <Check className="h-3.5 w-3.5" /> : s.num}
               </span>
               <div className="min-w-0">
-                <div className={`text-xs font-bold truncate ${isActive ? 'text-[#1D4ED8]' : 'text-[#0B1F3A]'}`}>
+                <div className={`text-xs font-bold truncate ${isActive ? 'text-[#17243A]' : 'text-[#17243A]'}`}>
                   {s.title}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate">{s.subtitle}</div>
@@ -653,16 +655,16 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
         <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#0B1F3A]">Step 1 — Select Employees</h2>
+              <h2 className="text-base font-bold text-[#17243A]">Step 1 — Select Employees</h2>
               <p className="text-xs text-slate-500">
                 Showing {activeEmployees.length} active employees saved in your database.{' '}
-                <span className="font-semibold text-[#1D4ED8]">{selectedIds.size} selected</span> for this roster.
+                <span className="font-semibold text-[#17243A]">{selectedIds.size} selected</span> for this roster.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={selectAllFiltered}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
                 Select All ({filteredEmployees.length})
               </button>
@@ -674,7 +676,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               </button>
               <button
                 onClick={() => setShowImportDrawer((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#17243A] bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-blue-100 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {showImportDrawer ? 'Hide Add / Import' : 'Add / Import (Optional)'}
@@ -684,13 +686,13 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
 
           {/* Optional Add / Excel Import Drawer */}
           {showImportDrawer && (
-            <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
+            <div className="rounded-xl border border-slate-200 bg-[#F4F6F9] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex gap-2">
                   <button
                     onClick={() => setDrawerTab('add')}
                     className={`rounded-md px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                      drawerTab === 'add' ? 'bg-[#1D4ED8] text-white' : 'bg-white border border-slate-200 text-slate-700'
+                      drawerTab === 'add' ? 'bg-[#17243A] text-white' : 'bg-white border border-slate-200 text-slate-700'
                     }`}
                   >
                     Quick Add Employee
@@ -698,7 +700,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   <button
                     onClick={() => setDrawerTab('import')}
                     className={`rounded-md px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                      drawerTab === 'import' ? 'bg-[#1D4ED8] text-white' : 'bg-white border border-slate-200 text-slate-700'
+                      drawerTab === 'import' ? 'bg-[#17243A] text-white' : 'bg-white border border-slate-200 text-slate-700'
                     }`}
                   >
                     Import Excel / CSV
@@ -759,7 +761,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   <button
                     type="submit"
                     disabled={addingEmp}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#17243A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-60 cursor-pointer"
                   >
                     {addingEmp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
                     Save &amp; Select
@@ -768,14 +770,14 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-slate-600">
-                    <FileSpreadsheet className="h-4 w-4 text-[#1D4ED8]" />
+                    <FileSpreadsheet className="h-4 w-4 text-[#17243A]" />
                     <span>Upload an Excel (.xlsx) or CSV sheet. Addresses are saved exactly as written — no geocoding needed.</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={downloadSampleEmployeeTemplate}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" /> Template
                     </button>
@@ -793,7 +795,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                       type="button"
                       disabled={importingFile}
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-60 cursor-pointer"
                     >
                       {importingFile ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
                       Upload Sheet
@@ -909,7 +911,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                         />
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="font-semibold text-[#0B1F3A]">{emp.name}</div>
+                        <div className="font-semibold text-[#17243A]">{emp.name}</div>
                         <div className="text-[11px] text-slate-500">
                           {emp.address?.mobile || 'No phone'}
                           {!emp.employeeCode.startsWith('AUTO-') ? ` · ${emp.employeeCode}` : ''}
@@ -983,7 +985,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
             <div className="text-xs text-slate-600">
-              <strong className="text-[#0B1F3A]">{selectedIds.size}</strong> employee(s) selected ·{' '}
+              <strong className="text-[#17243A]">{selectedIds.size}</strong> employee(s) selected ·{' '}
               <span className="text-emerald-700 font-medium">{readinessPreview.exactGps} GPS</span> ·{' '}
               <span className="text-amber-700 font-medium">{readinessPreview.addrEstimate} address-based</span>
               {readinessPreview.missingAddr > 0 && (
@@ -993,7 +995,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             <button
               disabled={selectedIds.size === 0}
               onClick={() => setStep(2)}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#17243A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-50 cursor-pointer"
             >
               Next: Shift &amp; Date
               <ArrowRight className="h-3.5 w-3.5" />
@@ -1006,7 +1008,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       {step === 2 && (
         <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
           <div>
-            <h2 className="text-base font-bold text-[#0B1F3A]">Step 2 — Shift, Date &amp; Target Cab Size</h2>
+            <h2 className="text-base font-bold text-[#17243A]">Step 2 — Shift, Date &amp; Target Cab Size</h2>
             <p className="text-xs text-slate-500">
               Configure the shift window, destination office, trip direction, and vehicle passenger capacity (driver excluded).
             </p>
@@ -1014,7 +1016,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
 
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#0B1F3A]">Roster Date (Asia/Kolkata)</span>
+              <span className="text-xs font-semibold text-[#17243A]">Roster Date (Asia/Kolkata)</span>
               <input
                 type="date"
                 value={rosterDate}
@@ -1024,7 +1026,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#0B1F3A]">Company Office Destination</span>
+              <span className="text-xs font-semibold text-[#17243A]">Company Office Destination</span>
               <select
                 value={officeId}
                 onChange={(e) => setOfficeId(e.target.value)}
@@ -1045,7 +1047,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             </label>
 
             <div className="space-y-1.5 md:col-span-2">
-              <span className="text-xs font-semibold text-[#0B1F3A]">Shift Window</span>
+              <span className="text-xs font-semibold text-[#17243A]">Shift Window</span>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {shifts.map((s) => {
                   const active = shiftId === s.id;
@@ -1056,12 +1058,12 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                       type="button"
                       onClick={() => setShiftId(s.id)}
                       className={`rounded-xl border p-4 text-left transition-colors cursor-pointer ${
-                        active ? 'border-[#1D4ED8] bg-blue-50/70' : 'border-slate-200 bg-white hover:border-slate-300'
+                        active ? 'border-[#17243A] bg-blue-50/70' : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-sm font-bold text-[#0B1F3A]">
-                          <Clock className="h-4 w-4 text-[#1D4ED8]" />
+                        <div className="flex items-center gap-2 text-sm font-bold text-[#17243A]">
+                          <Clock className="h-4 w-4 text-[#17243A]" />
                           {s.name}
                         </div>
                         <span className="font-mono text-xs font-semibold text-slate-600">{count} selected</span>
@@ -1079,13 +1081,13 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             </div>
 
             <div className="space-y-1.5">
-              <span className="text-xs font-semibold text-[#0B1F3A]">Trip Direction</span>
+              <span className="text-xs font-semibold text-[#17243A]">Trip Direction</span>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setTripType('pickup')}
                   className={`rounded-lg border px-3 py-2.5 text-xs font-semibold cursor-pointer ${
-                    tripType === 'pickup' ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]' : 'border-slate-200 bg-white text-slate-700'
+                    tripType === 'pickup' ? 'border-[#17243A] bg-blue-50 text-[#17243A]' : 'border-slate-200 bg-white text-slate-700'
                   }`}
                 >
                   Pickup (Home → Office)
@@ -1094,7 +1096,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   type="button"
                   onClick={() => setTripType('drop')}
                   className={`rounded-lg border px-3 py-2.5 text-xs font-semibold cursor-pointer ${
-                    tripType === 'drop' ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]' : 'border-slate-200 bg-white text-slate-700'
+                    tripType === 'drop' ? 'border-[#17243A] bg-blue-50 text-[#17243A]' : 'border-slate-200 bg-white text-slate-700'
                   }`}
                 >
                   Drop (Office → Home)
@@ -1103,7 +1105,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
-              <span className="text-xs font-semibold text-[#0B1F3A]">Cab Capacity Selection (driver excluded — applied before generation)</span>
+              <span className="text-xs font-semibold text-[#17243A]">Cab Capacity Selection (driver excluded — applied before generation)</span>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {[
                   {
@@ -1132,12 +1134,12 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                       type="button"
                       onClick={() => setCabSelectionMode(opt.id)}
                       className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
-                        active ? 'border-[#1D4ED8] bg-blue-50/70' : 'border-slate-200 bg-white hover:border-slate-300'
+                        active ? 'border-[#17243A] bg-blue-50/70' : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#0B1F3A]">{opt.title}</span>
-                        <span className={`font-mono text-[10px] font-semibold ${active ? 'text-[#1D4ED8]' : 'text-slate-500'}`}>
+                        <span className="text-xs font-bold text-[#17243A]">{opt.title}</span>
+                        <span className={`font-mono text-[10px] font-semibold ${active ? 'text-[#17243A]' : 'text-slate-500'}`}>
                           {opt.cap}
                         </span>
                       </div>
@@ -1150,7 +1152,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           </div>
 
           <div className="space-y-2.5">
-            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-xs cursor-pointer">
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F4F6F9] p-3 text-xs cursor-pointer">
               <input
                 type="checkbox"
                 checked={strictShiftCheck}
@@ -1158,14 +1160,14 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 className="mt-0.5"
               />
               <div>
-                <div className="font-semibold text-[#0B1F3A]">Strictly separate employees assigned to a different shift</div>
+                <div className="font-semibold text-[#17243A]">Strictly separate employees assigned to a different shift</div>
                 <div className="text-slate-500">
                   When enabled, employees assigned to another shift stay in Unassigned instead of joining {selectedShift?.name || 'this shift'}.
                 </div>
               </div>
             </label>
 
-            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-xs cursor-pointer">
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-[#F4F6F9] p-3 text-xs cursor-pointer">
               <input
                 type="checkbox"
                 checked={femaleFirstPolicy}
@@ -1173,7 +1175,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 className="mt-0.5"
               />
               <div>
-                <div className="flex items-center gap-1.5 font-semibold text-[#0B1F3A]">
+                <div className="flex items-center gap-1.5 font-semibold text-[#17243A]">
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                   Apply Female-First, Male-Last Drop Policy
                 </div>
@@ -1187,13 +1189,13 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
             <button
               onClick={() => setStep(1)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Back
             </button>
             <button
               onClick={() => setStep(3)}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF] cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#17243A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1E2F4A] cursor-pointer"
             >
               Next: Generate Roster
               <ArrowRight className="h-3.5 w-3.5" />
@@ -1206,16 +1208,16 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
       {step === 3 && (
         <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
           <div>
-            <h2 className="text-base font-bold text-[#0B1F3A]">Step 3 — Generate Cab Roster</h2>
+            <h2 className="text-base font-bold text-[#17243A]">Step 3 — Generate Cab Roster</h2>
             <p className="text-xs text-slate-500">
               No address verification or map pin is required. Every selected employee with a residential address is grouped by Tricity locality into balanced, capacity-respecting cabs.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+            <div className="rounded-xl border border-slate-200 bg-[#F4F6F9] p-4">
               <div className="text-[11px] font-medium text-slate-500">Selected Employees</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-[#0B1F3A]">{selectedEmployees.length}</div>
+              <div className="mt-1 font-mono text-2xl font-bold text-[#17243A]">{selectedEmployees.length}</div>
               <div className="mt-0.5 text-[11px] text-slate-500">{tripType.toUpperCase()} · {rosterDate}</div>
             </div>
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
@@ -1228,9 +1230,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <div className="mt-1 font-mono text-2xl font-bold text-amber-800">{readinessPreview.addrEstimate}</div>
               <div className="mt-0.5 text-[11px] text-amber-800/80">No geocoding required</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+            <div className="rounded-xl border border-slate-200 bg-[#F4F6F9] p-4">
               <div className="text-[11px] font-medium text-slate-500">Cab Selection Mode</div>
-              <div className="mt-1 font-mono text-xl font-bold text-[#1D4ED8]">
+              <div className="mt-1 font-mono text-xl font-bold text-[#17243A]">
                 {cabSelectionMode === '4-seater' ? '4-Seater' : cabSelectionMode === '6-seater' ? '6-Seater' : 'Automatic'}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">{vehicles.filter((v) => v.available && v.status === 'active').length} fleet cabs ready</div>
@@ -1238,7 +1240,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           </div>
 
           <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-2 text-xs text-slate-700">
-            <div className="font-bold text-[#0B1F3A]">Summary before generation</div>
+            <div className="font-bold text-[#17243A]">Summary before generation</div>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               <div><strong>Company:</strong> {activeCompany?.name}</div>
               <div><strong>Office:</strong> {selectedOffice?.name}</div>
@@ -1286,7 +1288,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               className="mt-0.5"
             />
             <div>
-              <div className="font-semibold text-[#0B1F3A]">Use verified GPS &amp; OSRM road routing when available (optional)</div>
+              <div className="font-semibold text-[#17243A]">Use verified GPS &amp; OSRM road routing when available (optional)</div>
               <div className="text-slate-500">
                 If a route contains any un-geocoded employee, or if OSRM is unavailable, it automatically stays an honest <strong>Address-based provisional route</strong> with zero fabricated distances or map lines.
               </div>
@@ -1303,14 +1305,14 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
             <button
               onClick={() => setStep(2)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Back
             </button>
             <button
               onClick={() => void handleGenerateRoster()}
               disabled={generating || selectedIds.size === 0}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E40AF] disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#17243A] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E2F4A] disabled:opacity-60 cursor-pointer"
             >
               {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Car className="h-4 w-4" />}
               {generating ? 'Generating Roster...' : `Generate Roster Now (${selectedIds.size} Employees)`}
@@ -1326,7 +1328,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold text-[#0B1F3A]">
+                <h2 className="text-base font-bold text-[#17243A]">
                   {activeRoster.rosterNumber || `v${activeRoster.versionNumber || 1}`}
                 </h2>
                 <span className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-semibold ${getModeBadgeClasses(activeRoster.routingMode)}`}>
@@ -1349,7 +1351,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   onClick={() => void handleRecalculate(undefined, false)}
                   disabled={recalcRouteId !== null}
                   title="Recalculate unedited routes (preserves manually adjusted routes)"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
                   {recalcRouteId === '__all__' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                   Recalculate Order
@@ -1358,19 +1360,19 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <button
                 onClick={handleUndo}
                 disabled={undoStack.length === 0 || activeRoster.status !== 'draft'}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <Undo2 className="h-3.5 w-3.5" /> Undo ({undoStack.length})
               </button>
               <button
                 onClick={() => setStep(3)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Regenerate
               </button>
               <button
                 onClick={() => setStep(5)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E2F4A] cursor-pointer"
               >
                 Save &amp; Export
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -1433,9 +1435,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                     }}
                     className={`rounded-xl border bg-white p-4 transition-colors ${
                       isDropHover
-                        ? 'border-2 border-dashed border-[#1D4ED8] bg-blue-50/50'
+                        ? 'border-2 border-dashed border-[#17243A] bg-blue-50/50'
                         : isSelected
-                        ? 'border-[#1D4ED8] bg-blue-50/15'
+                        ? 'border-[#17243A] bg-blue-50/15'
                         : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
@@ -1443,8 +1445,8 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-block h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: rt.color }} />
-                          <span className="text-sm font-bold text-[#0B1F3A]">{rt.routeName || rt.routeLabel}</span>
-                          <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                          <span className="text-sm font-bold text-[#17243A]">{rt.routeName || rt.routeLabel}</span>
+                          <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#17243A]">
                             {getCabSeatBadge(rt.capacity)}
                           </span>
                           <span className={`font-mono text-xs font-semibold ${overCap ? 'text-red-700' : 'text-slate-600'}`}>
@@ -1463,7 +1465,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                           <span className="text-slate-400">·</span>
                           <span className="font-medium text-slate-700">{getSequenceMethodLabel(rt.sequenceMethod)}</span>
                         </div>
-                        <div className="mt-0.5 text-[11px] font-medium text-[#0B1F3A]/80">
+                        <div className="mt-0.5 text-[11px] font-medium text-[#17243A]/80">
                           {rt.tripType === 'pickup' ? (
                             <>Final destination: <span className="font-semibold">{rt.officeName}</span></>
                           ) : (
@@ -1476,7 +1478,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                           {isProv || rt.totalDistanceKm <= 0 ? (
                             <div className="font-medium text-amber-800">Address-based estimate</div>
                           ) : (
-                            <div className="font-mono font-bold text-[#0B1F3A]">
+                            <div className="font-mono font-bold text-[#17243A]">
                               {rt.totalDistanceKm} km · {rt.totalDurationMin} min
                             </div>
                           )}
@@ -1522,7 +1524,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                           onClick={() => void handleCapacitySwitch(rt.id, 4, false)}
                           className={`rounded border px-2 py-1 font-semibold cursor-pointer ${
                             rt.capacity === 4
-                              ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                              ? 'border-[#17243A] bg-blue-50 text-[#17243A]'
                               : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
@@ -1534,7 +1536,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                           onClick={() => void handleCapacitySwitch(rt.id, 6, false)}
                           className={`rounded border px-2 py-1 font-semibold cursor-pointer ${
                             rt.capacity === 6
-                              ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                              ? 'border-[#17243A] bg-blue-50 text-[#17243A]'
                               : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
@@ -1630,7 +1632,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                                   dp === 'female_first'
                                     ? 'bg-pink-50 text-pink-900'
                                     : dp === 'male_last'
-                                    ? 'bg-slate-100 text-[#0B1F3A]'
+                                    ? 'bg-slate-100 text-[#17243A]'
                                     : 'bg-amber-50 text-amber-900'
                                 }`}
                               >
@@ -1677,7 +1679,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                               }}
                               onClick={(e) => e.stopPropagation()}
                               className={`flex items-start justify-between gap-2 py-2.5 text-xs ${
-                                isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
+                                isStopDropTarget ? 'border-t-2 border-t-[#17243A] bg-blue-50/40' : ''
                               } ${
                                 activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing hover:bg-slate-50/80' : ''
                               }`}
@@ -1687,11 +1689,11 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                                   <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
                                 )}
                                 <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
-                                    <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
+                                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#17243A]">
+                                    <span className="font-mono text-[#17243A]">{s.sequence}.</span>
                                     <span>{s.employeeName}</span>
                                     {isLast && (
-                                      <span className="rounded bg-[#0B1F3A] px-1.5 py-0 text-[9px] font-bold text-[#F5C518]">
+                                      <span className="rounded bg-[#17243A] px-1.5 py-0 text-[9px] font-bold text-[#F4BC36]">
                                         LAST DROP
                                       </span>
                                     )}
@@ -1813,7 +1815,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                             setAddEmpPick((prev) => ({ ...prev, [rt.id]: '' }));
                           }}
                           disabled={!pickEmpId}
-                          className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded bg-[#17243A] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                         >
                           <UserPlus className="h-3 w-3" /> Add
                         </button>
@@ -1901,7 +1903,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                <h2 className="text-lg font-bold text-[#0B1F3A]">
+                <h2 className="text-lg font-bold text-[#17243A]">
                   Final Roster: {activeRoster.rosterNumber || `v${activeRoster.versionNumber || 1}`}
                 </h2>
                 <span className={`rounded border px-2 py-0.5 text-[11px] font-semibold uppercase ${
@@ -1933,7 +1935,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 <button
                   disabled={updatingStatus}
                   onClick={() => void handleStatusChange('locked')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] disabled:opacity-60 cursor-pointer"
                 >
                   <Lock className="h-3.5 w-3.5" /> Lock Final Roster
                 </button>
@@ -1943,7 +1945,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                   setActiveRosterId(activeRoster.id);
                   setView('map');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
                 Open in Routes &amp; Map
               </button>
@@ -1951,9 +1953,9 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           </div>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4">
+            <div className="rounded-lg border border-slate-200 bg-[#F4F6F9] p-4">
               <div className="text-[11px] text-slate-500">Employees Processed</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-[#0B1F3A]">{activeRoster.totalEmployees}</div>
+              <div className="mt-1 font-mono text-2xl font-bold text-[#17243A]">{activeRoster.totalEmployees}</div>
             </div>
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4">
               <div className="text-[11px] text-emerald-700">Assigned</div>
@@ -1964,20 +1966,20 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
               <div className="mt-1 font-mono text-2xl font-bold text-amber-800">{activeRoster.unassigned.length}</div>
             </div>
             <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-4">
-              <div className="text-[11px] text-[#1D4ED8]">Total Vehicles / Routes</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-[#1D4ED8]">{activeRoster.routes.length}</div>
+              <div className="text-[11px] text-[#17243A]">Total Vehicles / Routes</div>
+              <div className="mt-1 font-mono text-2xl font-bold text-[#17243A]">{activeRoster.routes.length}</div>
             </div>
           </div>
 
           {/* Export Buttons */}
           <div className="space-y-2">
-            <div className="text-xs font-bold text-[#0B1F3A]">Export &amp; Print Final Roster</div>
+            <div className="text-xs font-bold text-[#17243A]">Export &amp; Print Final Roster</div>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => exportRowsToExcel(`smartcab_roster_${activeRoster.rosterNumber || activeRoster.rosterDate}.xlsx`, 'Roster', buildRosterExportRows(activeRoster))}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Excel Roster (Vehicle-wise)
+                <Download className="h-3.5 w-3.5 text-[#17243A]" /> Excel Roster (Vehicle-wise)
               </button>
               <button
                 onClick={() =>
@@ -1986,31 +1988,31 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                     officeAddress: selectedOffice?.address,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> PDF Cab-wise Roster
+                <Download className="h-3.5 w-3.5 text-[#17243A]" /> PDF Cab-wise Roster
               </button>
               <button
                 onClick={() => exportDriverRouteSheetPdf(activeRoster, activeCompany?.name || 'SmartCab')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Driver Route Sheet (PDF)
+                <Download className="h-3.5 w-3.5 text-[#17243A]" /> Driver Route Sheet (PDF)
               </button>
               <button
                 onClick={() => exportRowsToExcel(`smartcab_employee_wise_${activeRoster.rosterDate}.xlsx`, 'Employees', buildEmployeeReportRows(employees, [activeRoster]))}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Employee-wise Excel
+                <Download className="h-3.5 w-3.5 text-[#17243A]" /> Employee-wise Excel
               </button>
               <button
                 onClick={() => exportRowsToCsv(`smartcab_allocation_${activeRoster.rosterDate}.csv`, buildAllocationReportRows(activeRoster, employees))}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Allocation CSV
+                <Download className="h-3.5 w-3.5 text-[#17243A]" /> Allocation CSV
               </button>
               <button
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5 text-slate-600" /> Print View
               </button>
@@ -2019,7 +2021,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
 
           {/* Printable Driver-Ready Vehicle-Wise Breakdown */}
           <div className="space-y-3 border-t border-slate-100 pt-4">
-            <div className="text-xs font-bold text-[#0B1F3A]">Driver-Ready Vehicle-Wise Roster</div>
+            <div className="text-xs font-bold text-[#17243A]">Driver-Ready Vehicle-Wise Roster</div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {activeRoster.routes.map((rt, rIdx) => {
                 const sortedStops = [...rt.stops].sort((a, b) => a.sequence - b.sequence);
@@ -2031,7 +2033,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                         <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           VEHICLE {String(rIdx + 1).padStart(2, '0')} — {getCabSeatBadge(rt.capacity).toUpperCase()}
                         </div>
-                        <div className="font-bold text-[#0B1F3A]">{rt.routeName || rt.routeLabel}</div>
+                        <div className="font-bold text-[#17243A]">{rt.routeName || rt.routeLabel}</div>
                       </div>
                       <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-600">
                         {sortedStops.length}/{rt.capacity} pax
@@ -2040,7 +2042,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                     <div className="mt-1.5 text-[11px] text-slate-500">
                       Reg: {rt.vehicleNumber || 'Pending'} · Driver: {rt.driverName || 'Pending'}
                     </div>
-                    <div className="mt-0.5 text-[11px] font-medium text-[#0B1F3A]/85">
+                    <div className="mt-0.5 text-[11px] font-medium text-[#17243A]/85">
                       {isDrop
                         ? `Starting point: ${selectedOffice?.address || rt.officeName}`
                         : `Final destination: ${selectedOffice?.address || rt.officeName}`}
@@ -2059,7 +2061,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                                   dp === 'female_first'
                                     ? 'bg-pink-50 text-pink-900'
                                     : dp === 'male_last'
-                                    ? 'bg-slate-100 text-[#0B1F3A]'
+                                    ? 'bg-slate-100 text-[#17243A]'
                                     : 'bg-amber-50 text-amber-900'
                                 }`}
                               >
@@ -2072,12 +2074,12 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                             )}
                             <div className="flex items-start justify-between gap-2 text-slate-700">
                               <div>
-                                <span className="font-mono font-semibold text-[#0B1F3A] mr-1.5">{s.sequence}.</span>
-                                <span className="font-semibold text-[#0B1F3A]">{s.employeeName}</span>
+                                <span className="font-mono font-semibold text-[#17243A] mr-1.5">{s.sequence}.</span>
+                                <span className="font-semibold text-[#17243A]">{s.employeeName}</span>
                                 <span className="text-slate-500"> — {s.originalAddress || `${s.locality}, ${s.city}`}</span>
                               </div>
                               {isLast && (
-                                <span className="shrink-0 rounded bg-[#0B1F3A] px-1.5 py-0.5 text-[9px] font-bold text-[#F5C518]">
+                                <span className="shrink-0 rounded bg-[#17243A] px-1.5 py-0.5 text-[9px] font-bold text-[#F4BC36]">
                                   LAST DROP
                                 </span>
                               )}
@@ -2095,7 +2097,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
             <button
               onClick={() => setStep(4)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Back to Edit Routes
             </button>
@@ -2106,7 +2108,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 setUndoStack([]);
                 setStep(1);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-blue-50 px-4 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#17243A] bg-blue-50 px-4 py-2 text-xs font-semibold text-[#17243A] hover:bg-blue-100 cursor-pointer"
             >
               <Users className="h-3.5 w-3.5" /> Create Another Roster
             </button>
@@ -2121,10 +2123,10 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
             <div className="flex items-start gap-3">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
               <div>
-                <h3 className="text-sm font-bold text-[#0B1F3A]">Confirm Split to 4-Seater Cabs</h3>
+                <h3 className="text-sm font-bold text-[#17243A]">Confirm Split to 4-Seater Cabs</h3>
                 <p className="mt-1 text-xs text-slate-600">{splitConfirm.message}</p>
                 {splitConfirm.proposedSplitSizes.length > 0 && (
-                  <p className="mt-2 text-xs font-medium text-[#1D4ED8]">
+                  <p className="mt-2 text-xs font-medium text-[#17243A]">
                     Proposed balanced cabs: {splitConfirm.proposedSplitSizes.map((sz, i) => `Cab ${i + 1}: ${sz} pax`).join(' · ')}
                   </p>
                 )}
@@ -2142,7 +2144,7 @@ export const CreateRosterView: React.FC<{ initialInputTab?: InputTab }> = ({ ini
                 type="button"
                 disabled={changingCapRouteId === splitConfirm.routeId}
                 onClick={() => void handleCapacitySwitch(splitConfirm.routeId, splitConfirm.newSeats, true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-60 cursor-pointer"
               >
                 {changingCapRouteId === splitConfirm.routeId && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Split &amp; Re-optimize

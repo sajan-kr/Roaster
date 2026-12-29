@@ -3,6 +3,8 @@ import {
   Bell,
   CalendarPlus,
   Car,
+  ChevronRight,
+  ClipboardList,
   Clock,
   CreditCard,
   FileBarChart2,
@@ -10,9 +12,9 @@ import {
   LayoutDashboard,
   LogOut,
   Map,
-  MapPin,
   Menu,
-  Plus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Route,
   ScrollText,
   Settings,
@@ -20,7 +22,7 @@ import {
   Smartphone,
   Truck,
   UserCircle,
-  UserPlus,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -34,41 +36,42 @@ interface NavGroup {
 
 const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
-  company_admin: 'Company Admin',
+  company_admin: 'Operations Admin',
   vendor: 'Cab Vendor',
   driver: 'Driver',
   employee: 'Employee',
 };
 
-const VIEW_TITLES: Record<AppView, string> = {
-  landing: 'SmartCab',
-  super_admin: 'Super Admin Console',
-  dashboard: 'Dashboard',
-  create_roster: 'Create Roster',
-  employees: 'Employees',
-  add_employee: 'Add Employee',
-  address_verification: 'Address Verification',
-  import: 'Create Roster',
-  smart_upload: 'Create Roster',
-  offices: 'Shift Management',
-  shifts: 'Shift Management',
-  schedule: 'Shift Management',
-  vendors: 'Vehicles & Drivers',
-  vehicles: 'Vehicles & Drivers',
-  drivers: 'Vehicles & Drivers',
-  fleet: 'Vehicles & Drivers',
-  optimizer: 'Create Roster',
-  roster: 'Routes & Map',
-  map: 'Routes & Map',
-  employee_portal: 'My Commute',
-  driver_portal: 'My Trips',
-  vendor_portal: 'Vendor Portal',
-  reports: 'Reports',
-  subscriptions: 'Settings',
-  settings: 'Settings',
-  profile: 'Account Profile',
-  notifications: 'Notifications',
-  audit_logs: 'Audit Logs',
+const VIEW_META: Record<AppView, { title: string; section?: string }> = {
+  landing: { title: 'SmartCab' },
+  super_admin: { title: 'Companies', section: 'Platform' },
+  dashboard: { title: 'Dashboard', section: 'Operations' },
+  create_roster: { title: 'Create Roster', section: 'Operations' },
+  all_rosters: { title: 'All Rosters', section: 'Operations' },
+  employees: { title: 'Employees', section: 'Directory' },
+  add_employee: { title: 'Add Employee', section: 'Employees' },
+  address_verification: { title: 'Address Verification', section: 'Employees' },
+  import: { title: 'Create Roster', section: 'Operations' },
+  smart_upload: { title: 'Create Roster', section: 'Operations' },
+  offices: { title: 'Office Locations', section: 'Shift Management' },
+  shifts: { title: 'Shift Management', section: 'Operations' },
+  schedule: { title: 'Shift Management', section: 'Operations' },
+  vendors: { title: 'Vendors', section: 'Fleet' },
+  vehicles: { title: 'Vehicles', section: 'Fleet' },
+  drivers: { title: 'Drivers', section: 'Fleet' },
+  fleet: { title: 'Vehicles', section: 'Fleet' },
+  optimizer: { title: 'Create Roster', section: 'Operations' },
+  roster: { title: 'Routes & Map', section: 'Operations' },
+  map: { title: 'Routes & Map', section: 'Operations' },
+  employee_portal: { title: 'My Commute', section: 'Portal' },
+  driver_portal: { title: 'My Trips', section: 'Portal' },
+  vendor_portal: { title: 'Vendor Portal', section: 'Portal' },
+  reports: { title: 'Reports', section: 'Analytics' },
+  subscriptions: { title: 'Plans & Billing', section: 'Settings' },
+  settings: { title: 'Settings', section: 'Configuration' },
+  profile: { title: 'Account Profile', section: 'Settings' },
+  notifications: { title: 'Notifications', section: 'Settings' },
+  audit_logs: { title: 'Audit Logs', section: 'Settings' },
 };
 
 function isNavItemActive(itemId: AppView, currentView: AppView): boolean {
@@ -76,7 +79,7 @@ function isNavItemActive(itemId: AppView, currentView: AppView): boolean {
   if (itemId === 'employees' && (currentView === 'add_employee' || currentView === 'address_verification')) return true;
   if (itemId === 'create_roster' && (currentView === 'smart_upload' || currentView === 'import' || currentView === 'optimizer')) return true;
   if (itemId === 'map' && currentView === 'roster') return true;
-  if (itemId === 'vehicles' && (currentView === 'fleet' || currentView === 'vendors' || currentView === 'drivers')) return true;
+  if (itemId === 'vehicles' && (currentView === 'fleet' || currentView === 'vendors')) return true;
   if (itemId === 'schedule' && (currentView === 'shifts' || currentView === 'offices')) return true;
   if (itemId === 'settings' && (currentView === 'subscriptions' || currentView === 'audit_logs' || currentView === 'notifications' || currentView === 'profile')) return true;
   return false;
@@ -94,18 +97,20 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
     shifts,
     activeRoster,
     rosters,
+    setActiveRosterId,
     notifications,
     toast,
     dismissToast,
-    t,
   } = useApp();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [headerShiftId, setHeaderShiftId] = useState<string>('');
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const currentRoster = activeRoster || rosters[0] || null;
   const todayIso = new Date().toISOString().slice(0, 10);
   const displayDate = currentRoster?.rosterDate || todayIso;
-  const displayShift = currentRoster?.shiftName || shifts[0]?.name || 'No Shift';
+  const activeMeta = VIEW_META[view] || { title: 'SmartCab' };
 
   const navByRole: Record<UserRole, NavGroup[]> = {
     super_admin: [
@@ -114,29 +119,37 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
         items: [
           { id: 'super_admin', label: 'Companies', icon: ShieldCheck },
           { id: 'subscriptions', label: 'Plans & Billing', icon: CreditCard },
-          { id: 'reports', label: t.navReports, icon: FileBarChart2 },
+          { id: 'reports', label: 'Reports', icon: FileBarChart2 },
           { id: 'audit_logs', label: 'Audit Logs', icon: ScrollText },
         ],
       },
       {
-        label: 'Workspace View',
+        label: 'Operations',
         items: [
-          { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
-          { id: 'create_roster', label: 'Route Planning', icon: CalendarPlus },
-          { id: 'employees', label: t.navEmployees, icon: Users },
-          { id: 'address_verification', label: 'Address Verification', icon: MapPin },
-          { id: 'map', label: 'Route Management', icon: Map },
+          { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+          { id: 'create_roster', label: 'Create Roster', icon: CalendarPlus },
+          { id: 'all_rosters', label: 'All Rosters', icon: ClipboardList },
+          { id: 'employees', label: 'Employees', icon: Users },
+          { id: 'map', label: 'Routes & Map', icon: Map },
         ],
       },
     ],
     company_admin: [
       {
+        label: 'Operations',
         items: [
           { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
           { id: 'create_roster', label: 'Create Roster', icon: CalendarPlus },
+          { id: 'all_rosters', label: 'All Rosters', icon: ClipboardList },
           { id: 'employees', label: 'Employees', icon: Users },
           { id: 'map', label: 'Routes & Map', icon: Map },
-          { id: 'vehicles', label: 'Vehicles & Drivers', icon: Car },
+        ],
+      },
+      {
+        label: 'Fleet & Config',
+        items: [
+          { id: 'vehicles', label: 'Vehicles', icon: Car },
+          { id: 'drivers', label: 'Drivers', icon: UserCog },
           { id: 'schedule', label: 'Shift Management', icon: Clock },
           { id: 'reports', label: 'Reports', icon: FileBarChart2 },
           { id: 'settings', label: 'Settings', icon: Settings },
@@ -148,10 +161,10 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
         label: 'Vendor Workspace',
         items: [
           { id: 'vendor_portal', label: 'Vendor Dashboard', icon: Truck },
-          { id: 'fleet', label: t.navVehiclesDrivers, icon: Car },
-          { id: 'map', label: t.navRoutesMap, icon: Map },
-          { id: 'reports', label: t.navReports, icon: FileBarChart2 },
-          { id: 'profile', label: 'Account', icon: UserCircle },
+          { id: 'vehicles', label: 'Vehicles', icon: Car },
+          { id: 'drivers', label: 'Drivers', icon: UserCog },
+          { id: 'map', label: 'Routes & Map', icon: Map },
+          { id: 'reports', label: 'Reports', icon: FileBarChart2 },
         ],
       },
     ],
@@ -184,69 +197,78 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const handleNav = (id: AppView) => {
     setView(id);
-    setSidebarOpen(false);
+    setMobileOpen(false);
   };
 
+  const handleShiftSelect = (shiftId: string) => {
+    setHeaderShiftId(shiftId);
+    if (!shiftId) return;
+    const match = rosters.find((r) => r.shiftId === shiftId);
+    if (match) {
+      setActiveRosterId(match.id);
+    }
+  };
+
+  const selectedShiftId = headerShiftId || currentRoster?.shiftId || shifts[0]?.id || '';
+
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] text-[#0B1F3A]">
-      {sidebarOpen && (
+    <div className="flex min-h-screen bg-[#F4F6F9] text-[#202B3C]">
+      {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-[#071426]/55 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-40 bg-[#101A2B]/60 lg:hidden"
+          onClick={() => setMobileOpen(false)}
         />
       )}
 
-      {/* Left Sidebar */}
+      {/* Left Navy Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[244px] flex-col bg-[#0B1F3A] text-white transition-transform duration-200 lg:static lg:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col bg-[#17243A] text-white transition-all duration-200 lg:static lg:translate-x-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        } ${collapsed ? 'w-[72px]' : 'w-[248px]'}`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
+        {/* Brand Header */}
+        <div className={`flex h-16 items-center border-b border-white/10 ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}>
           <button
-            onClick={() => setView('dashboard')}
+            onClick={() => handleNav('dashboard')}
+            title="SmartCab Dashboard"
             className="flex items-center gap-2.5 cursor-pointer"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#F5C518] text-xs font-extrabold text-[#0B1F3A]">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F4BC36] text-xs font-extrabold text-[#17243A]">
               SC
             </span>
-            <span
-              className="text-lg font-extrabold tracking-tight text-white whitespace-nowrap"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              SmartCab
-            </span>
+            {!collapsed && (
+              <div className="text-left leading-tight">
+                <div
+                  className="text-base font-extrabold tracking-tight text-white whitespace-nowrap"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  SmartCab
+                </div>
+                <div className="text-[10px] font-medium text-slate-400 whitespace-nowrap">
+                  Fleet Operations
+                </div>
+              </div>
+            )}
           </button>
           <button
-            onClick={() => setSidebarOpen(false)}
+            onClick={() => setMobileOpen(false)}
             aria-label="Close navigation"
-            className="rounded p-1 text-slate-300 hover:text-white lg:hidden cursor-pointer"
+            className="rounded p-1.5 text-slate-300 hover:bg-white/10 hover:text-white lg:hidden cursor-pointer"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {isAdmin && (
-          <div className="px-3 pt-4">
-            <button
-              onClick={() => handleNav('create_roster')}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1D4ED8] px-3 py-2.5 text-sm font-semibold text-white hover:bg-[#1E40AF] transition-colors cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{t.createNewRoster}</span>
-            </button>
-          </div>
-        )}
-
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {/* Navigation Links */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
           {groups.map((group, gi) => (
             <div key={group.label || gi}>
-              {group.label && (
-                <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+              {group.label && !collapsed && (
+                <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   {group.label}
                 </div>
               )}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const active = isNavItemActive(item.id, view);
@@ -254,16 +276,27 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
                     <button
                       key={item.id}
                       onClick={() => handleNav(item.id)}
-                      className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      title={collapsed ? item.label : undefined}
+                      className={`group flex w-full items-center rounded-lg text-[13px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2'
+                      } ${
                         active
-                          ? 'bg-white/14 text-white font-semibold'
-                          : 'text-slate-300 hover:bg-white/8 hover:text-white'
+                          ? 'bg-[#F4BC36] font-semibold text-[#17243A]'
+                          : 'font-medium text-slate-300 hover:bg-white/8 hover:text-white'
                       }`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#F5C518]' : 'text-slate-400'}`} />
-                      <span className="truncate">{item.label}</span>
-                      {item.id === 'notifications' && unreadCount > 0 && (
-                        <span className="ml-auto rounded-full bg-[#F5C518] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0B1F3A] tabular-nums">
+                      <Icon
+                        className={`h-[17px] w-[17px] shrink-0 ${
+                          active ? 'text-[#17243A]' : 'text-slate-400 group-hover:text-white'
+                        }`}
+                      />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                      {!collapsed && item.id === 'notifications' && unreadCount > 0 && (
+                        <span
+                          className={`ml-auto rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                            active ? 'bg-[#17243A] text-white' : 'bg-[#F4BC36] text-[#17243A]'
+                          }`}
+                        >
                           {unreadCount}
                         </span>
                       )}
@@ -275,108 +308,145 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
           ))}
         </nav>
 
-        <div className="border-t border-white/10 p-3 space-y-1">
-          <div className="px-3 py-2 text-[11px] text-slate-400">
-            <div className="truncate font-semibold text-slate-200">{activeCompany?.name || 'SmartCab'}</div>
-            <div className="truncate">{activeCompany?.city || 'India'} · {ROLE_LABELS[role]}</div>
-          </div>
+        {/* Bottom Profile & Collapse */}
+        <div className="border-t border-white/10 p-2.5 space-y-1">
+          {!collapsed && (
+            <div className="mb-1 rounded-lg bg-white/6 px-3 py-2">
+              <div className="truncate text-xs font-semibold text-white">
+                {user?.displayName || 'Transport Admin'}
+              </div>
+              <div className="truncate text-[11px] text-slate-400">
+                {ROLE_LABELS[role]} · {activeCompany?.city || 'Mohali'}
+              </div>
+            </div>
+          )}
+
           <button
-            onClick={() => setView('landing')}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+            onClick={() => setCollapsed((c) => !c)}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={`hidden lg:flex w-full items-center rounded-lg py-2 text-xs font-medium text-slate-300 hover:bg-white/8 hover:text-white cursor-pointer ${
+              collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            }`}
           >
-            <Home className="h-4 w-4" />
-            <span>Landing Page</span>
+            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            {!collapsed && <span>Collapse Menu</span>}
           </button>
+
+          <button
+            onClick={() => handleNav('landing')}
+            title={collapsed ? 'Landing Page' : undefined}
+            className={`flex w-full items-center rounded-lg py-2 text-xs font-medium text-slate-300 hover:bg-white/8 hover:text-white cursor-pointer ${
+              collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            }`}
+          >
+            <Home className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Home Page</span>}
+          </button>
+
           <button
             onClick={signOutUser}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+            title={collapsed ? (user ? 'Sign Out' : 'Exit Workspace') : undefined}
+            className={`flex w-full items-center rounded-lg py-2 text-xs font-medium text-slate-300 hover:bg-white/8 hover:text-white cursor-pointer ${
+              collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            }`}
           >
-            <LogOut className="h-4 w-4" />
-            <span>{user ? 'Sign Out' : 'Exit Workspace'}</span>
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>{user ? 'Sign Out' : 'Exit Workspace'}</span>}
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Right Main Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 lg:px-6">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[#E3E8EF] bg-white px-4 lg:px-6">
+          {/* Left: Mobile Trigger + Breadcrumbs + Title */}
           <div className="flex min-w-0 items-center gap-3">
             <button
-              onClick={() => setSidebarOpen(true)}
+              onClick={() => setMobileOpen(true)}
               aria-label="Open navigation"
-              className="rounded-md p-2 text-slate-600 hover:bg-slate-100 lg:hidden cursor-pointer"
+              className="rounded-lg p-2 text-[#697586] hover:bg-[#F4F6F9] hover:text-[#17243A] lg:hidden cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <div className="truncate text-base font-bold text-[#0B1F3A]">
-                {VIEW_TITLES[view]}
-              </div>
-              <div className="truncate text-xs text-slate-500">
-                {activeCompany?.name || 'SmartCab Workspace'}
-                {activeCompany?.city && (
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-[#697586]">
+                <span className="truncate max-w-[200px]">{activeCompany?.name || 'SmartCab'}</span>
+                {activeMeta.section && (
                   <>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span>{activeCompany.city}</span>
+                    <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+                    <span>{activeMeta.section}</span>
                   </>
                 )}
+              </div>
+              <div className="truncate text-base font-bold text-[#17243A] leading-tight">
+                {activeMeta.title}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="hidden xl:flex items-center gap-3 border-r border-slate-200 pr-3 text-xs text-slate-600">
-              <span className="font-mono tabular-nums text-slate-700">{displayDate}</span>
-              <span className="text-slate-300">|</span>
-              <span className="inline-flex items-center gap-1 font-medium text-[#0B1F3A]">
-                <Clock className="h-3.5 w-3.5 text-slate-400" />
-                {displayShift}
-              </span>
+          {/* Right: Date, Shift Selector, Role Switcher, Notifications, Profile */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="hidden xl:flex items-center gap-2 border-r border-[#E3E8EF] pr-3 text-xs text-[#697586]">
+              <span className="font-mono tabular-nums font-medium text-[#202B3C]">{displayDate}</span>
+              {isAdmin && shifts.length > 0 && (
+                <select
+                  aria-label="Active shift selector"
+                  value={selectedShiftId}
+                  onChange={(e) => handleShiftSelect(e.target.value)}
+                  className="rounded-md border border-[#E3E8EF] bg-[#F4F6F9] px-2.5 py-1 text-xs font-medium text-[#202B3C] focus:border-[#17243A] focus:outline-none"
+                >
+                  {shifts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.startTime}–{s.endTime})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
-            <label className="hidden md:flex items-center gap-1.5 text-xs text-slate-500">
-              <span>Role:</span>
-              <select
-                value={role}
-                onChange={(e) => enterDemoRole(e.target.value as UserRole)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1F3A] focus:border-[#1D4ED8] focus:outline-none"
-              >
-                <option value="company_admin">Company Admin</option>
-                <option value="super_admin">Super Admin</option>
-                <option value="vendor">Cab Vendor</option>
-                <option value="driver">Driver</option>
-                <option value="employee">Employee</option>
-              </select>
-            </label>
+            <select
+              aria-label="Workspace role"
+              value={role}
+              onChange={(e) => enterDemoRole(e.target.value as UserRole)}
+              className="hidden md:block rounded-md border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#202B3C] focus:border-[#17243A] focus:outline-none"
+            >
+              <option value="company_admin">Company Admin</option>
+              <option value="super_admin">Super Admin</option>
+              <option value="vendor">Cab Vendor</option>
+              <option value="driver">Driver</option>
+              <option value="employee">Employee</option>
+            </select>
 
             <button
-              onClick={() => setView('notifications')}
+              onClick={() => handleNav('notifications')}
               aria-label="Notifications"
-              className="relative rounded-md border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-[#0B1F3A] cursor-pointer"
+              className="relative rounded-lg border border-[#E3E8EF] bg-white p-2 text-[#697586] hover:bg-[#F4F6F9] hover:text-[#17243A] cursor-pointer"
             >
               <Bell className="h-4 w-4" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F5C518] px-1 font-mono text-[10px] font-bold text-[#0B1F3A]">
+                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F4BC36] px-1 font-mono text-[10px] font-bold text-[#17243A]">
                   {unreadCount}
                 </span>
               )}
             </button>
 
             <button
-              onClick={() => setView('profile')}
+              onClick={() => handleNav('profile')}
               aria-label="User Profile"
               title={user?.displayName || ROLE_LABELS[role]}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#0B1F3A] cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg border border-[#E3E8EF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#202B3C] hover:bg-[#F4F6F9] cursor-pointer"
             >
-              <UserCircle className="h-4 w-4 text-slate-500" />
-              <span className="hidden lg:inline max-w-[100px] truncate">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#17243A] text-[10px] font-bold text-[#F4BC36]">
+                {(user?.displayName || 'A').slice(0, 1).toUpperCase()}
+              </span>
+              <span className="hidden sm:inline max-w-[96px] truncate font-semibold">
                 {user?.displayName?.split(' ')[0] || 'Admin'}
               </span>
             </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1360px] flex-1 p-4 lg:p-6">
+        <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 lg:p-6">
           {children}
         </main>
       </div>
@@ -385,19 +455,19 @@ export const WorkspaceShell: React.FC<{ children: React.ReactNode }> = ({ childr
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg ${
+          className={`fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-lg border px-4 py-3 text-xs font-semibold shadow-lg ${
             toast.type === 'error'
-              ? 'border-red-300 bg-red-50 text-red-900'
+              ? 'border-[#D9534F] bg-[#FDF0F0] text-[#9E2A27]'
               : toast.type === 'info'
-              ? 'border-blue-200 bg-blue-50 text-[#0B1F3A]'
-              : 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
+              ? 'border-[#168C83] bg-[#E9F6F5] text-[#0E5E58]'
+              : 'border-[#17243A] bg-[#17243A] text-white'
           }`}
         >
-          <span>{toast.message}</span>
+          <span className="leading-snug">{toast.message}</span>
           <button
             onClick={dismissToast}
             aria-label="Dismiss"
-            className="opacity-70 hover:opacity-100 cursor-pointer"
+            className="opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

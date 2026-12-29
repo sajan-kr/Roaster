@@ -16,7 +16,7 @@ export const MapExplorerView: React.FC = () => {
       <div className="space-y-3 lg:col-span-4">
         <div className="rounded-lg border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#0B1F3A]">
+            <h2 className="text-sm font-bold text-[#17243A]">
               {activeRoster ? `Routes · ${activeRoster.rosterDate}` : 'Verified Employee Pins'}
             </h2>
             {selectedRouteId && (
@@ -36,7 +36,7 @@ export const MapExplorerView: React.FC = () => {
               </p>
               <button
                 onClick={() => setView('optimizer')}
-                className="w-full rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="w-full rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 Open Route Optimizer
               </button>
@@ -49,12 +49,12 @@ export const MapExplorerView: React.FC = () => {
                   onClick={() => setSelectedRouteId(rt.id === selectedRouteId ? null : rt.id)}
                   className={`w-full rounded-md border p-3 text-left text-xs transition-colors cursor-pointer ${
                     selectedRouteId === rt.id
-                      ? 'border-[#0B1F3A] bg-slate-50'
+                      ? 'border-[#17243A] bg-slate-50'
                       : 'border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-[#0B1F3A]">
+                    <span className="font-mono font-bold text-[#17243A]">
                       <span
                         className="mr-2 inline-block h-2.5 w-2.5 rounded-full"
                         style={{ backgroundColor: rt.color }}
@@ -79,14 +79,14 @@ export const MapExplorerView: React.FC = () => {
 
         {selectedRoute && (
           <div className="rounded-lg border border-slate-200 bg-white p-5">
-            <h3 className="text-xs font-bold text-[#0B1F3A]">
+            <h3 className="text-xs font-bold text-[#17243A]">
               {selectedRoute.routeLabel} Stop Sequence
             </h3>
             <ol className="mt-3 space-y-2 text-xs">
               {selectedRoute.stops.map((s) => (
                 <li key={s.employeeId} className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 last:border-b-0">
                   <div>
-                    <span className="mr-2 font-mono font-bold text-[#0B1F3A]">#{s.sequence}</span>
+                    <span className="mr-2 font-mono font-bold text-[#17243A]">#{s.sequence}</span>
                     <span className="font-medium text-slate-800">{s.employeeName}</span>
                     <div className="pl-6 text-[11px] text-slate-500">
                       {s.locality}, {s.city}

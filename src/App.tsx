@@ -8,6 +8,7 @@ import { LandingPage } from './components/LandingPage.tsx';
 import { WorkspaceShell } from './components/WorkspaceShell.tsx';
 import { DashboardView } from './components/views/DashboardView.tsx';
 import { CreateRosterView } from './components/views/CreateRosterView.tsx';
+import { AllRostersView } from './components/views/AllRostersView.tsx';
 import { SuperAdminView } from './components/views/SuperAdminView.tsx';
 import { EmployeesView } from './components/views/EmployeesView.tsx';
 import { AddressVerificationView } from './components/views/AddressVerificationView.tsx';
@@ -40,13 +41,13 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
-          <div className="max-w-md rounded-xl border border-red-200 bg-white p-6 text-center">
-            <h1 className="text-lg font-bold text-[#0B1F3A]">Something went wrong</h1>
-            <p className="mt-2 text-xs text-slate-600">{this.state.message}</p>
+        <div className="flex min-h-screen items-center justify-center bg-[#F4F6F9] p-6">
+          <div className="max-w-md rounded-xl border border-[#D9534F]/30 bg-white p-6 text-center">
+            <h1 className="text-lg font-bold text-[#17243A]">Something went wrong</h1>
+            <p className="mt-2 text-xs text-[#697586]">{this.state.message}</p>
             <button
               onClick={() => window.location.reload()}
-              className="mt-4 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              className="mt-4 rounded-lg bg-[#F4BC36] px-4 py-2 text-xs font-bold text-[#17243A] hover:bg-[#E0A822] cursor-pointer"
             >
               Reload Application
             </button>
@@ -73,6 +74,8 @@ const AppRouter: React.FC = () => {
         return <DashboardView />;
       case 'create_roster':
         return <CreateRosterView initialInputTab="image" />;
+      case 'all_rosters':
+        return <AllRostersView />;
       case 'smart_upload':
         return <CreateRosterView initialInputTab="image" />;
       case 'import':

@@ -32,11 +32,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
       <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between">
           <div>
-            <h2 className="text-lg font-bold text-[#0B1F3A]">
+            <h2 className="text-lg font-bold text-[#17243A]">
               {tab === 'login' ? 'Sign in to SmartCab' : tab === 'register' ? 'Create workspace account' : 'Reset password'}
             </h2>
             <p className="mt-1 text-xs text-slate-500">
@@ -61,7 +61,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
                 setNotice(null);
               }}
               className={`flex-1 rounded px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                tab === t ? 'bg-white text-[#0B1F3A] shadow-sm' : 'text-slate-600 hover:text-[#0B1F3A]'
+                tab === t ? 'bg-white text-[#17243A] shadow-sm' : 'text-slate-600 hover:text-[#17243A]'
               }`}
             >
               {t === 'login' ? 'Login' : t === 'register' ? 'Register' : 'Forgot'}
@@ -83,7 +83,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
 
         <button
           onClick={handleGoogle}
-          className="mt-5 flex w-full items-center justify-center gap-2 rounded-md bg-[#0B1F3A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#122B4E] transition-colors cursor-pointer"
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-md bg-[#17243A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#122B4E] transition-colors cursor-pointer"
         >
           Continue with Google
         </button>
@@ -97,7 +97,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@company.com"
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0B1F3A] focus:outline-none"
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#17243A] focus:outline-none"
             />
           </div>
           {tab !== 'forgot' && (
@@ -107,13 +107,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
                 type="password"
                 required
                 placeholder="Enter password"
-                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0B1F3A] focus:outline-none"
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#17243A] focus:outline-none"
               />
             </div>
           )}
           <button
             type="submit"
-            className="w-full rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-[#0B1F3A] hover:bg-slate-50 transition-colors cursor-pointer"
+            className="w-full rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-[#17243A] hover:bg-slate-50 transition-colors cursor-pointer"
           >
             {tab === 'login' ? 'Sign in with Email' : tab === 'register' ? 'Request Registration' : 'Send Reset Link'}
           </button>
@@ -125,7 +125,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
               enterDemoRole('company_admin', 'dashboard');
               onClose();
             }}
-            className="text-xs font-semibold text-[#D97706] hover:text-[#0B1F3A] cursor-pointer"
+            className="text-xs font-semibold text-[#D97706] hover:text-[#17243A] cursor-pointer"
           >
             Explore Sample Workspace (Tricity Demo Data)
           </button>

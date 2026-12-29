@@ -245,7 +245,7 @@ export const OfficesView: React.FC = () => {
         </p>
         <button
           onClick={openAdd}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
         >
           <Plus className="h-4 w-4" />
           Add Office
@@ -256,7 +256,7 @@ export const OfficesView: React.FC = () => {
         <form onSubmit={handleSave} className="grid grid-cols-1 gap-6 rounded-lg border border-slate-200 bg-white p-6 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#0B1F3A]">
+              <h3 className="text-sm font-bold text-[#17243A]">
                 {form.id ? 'Edit Office Location' : 'Add New Office Location'}
               </h3>
               <OfficeStatusBadge office={form} />
@@ -368,7 +368,7 @@ export const OfficesView: React.FC = () => {
                         setForm((prev) => ({ ...prev, pinCode: pc.pinCode, pinCodeStatus: 'verified' }));
                         setPinMessage(`Selected India Post PO: ${pc.postOffice} (${pc.pinCode})`);
                       }}
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] hover:border-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] hover:border-[#17243A] hover:bg-blue-50 cursor-pointer"
                     >
                       <span className="font-mono font-semibold">{pc.pinCode}</span> · {pc.postOffice}
                     </button>
@@ -379,16 +379,16 @@ export const OfficesView: React.FC = () => {
 
             {candidates.length > 1 && (
               <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2.5">
-                <div className="text-[11px] font-semibold text-[#0B1F3A]">Multiple matches found — confirm the right building:</div>
+                <div className="text-[11px] font-semibold text-[#17243A]">Multiple matches found — confirm the right building:</div>
                 <div className="max-h-36 space-y-1 overflow-y-auto">
                   {candidates.map((c, idx) => (
                     <button
                       key={`${c.lat}-${c.lng}-${idx}`}
                       type="button"
                       onClick={() => applyCandidate(c)}
-                      className="flex w-full items-start justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] hover:border-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                      className="flex w-full items-start justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] hover:border-[#17243A] hover:bg-blue-50 cursor-pointer"
                     >
-                      <span className="truncate font-medium text-[#0B1F3A]">{c.displayName}</span>
+                      <span className="truncate font-medium text-[#17243A]">{c.displayName}</span>
                       <span className="shrink-0 font-mono text-[10px] text-slate-500">
                         {c.lat.toFixed(4)}, {c.lng.toFixed(4)}
                       </span>
@@ -423,7 +423,7 @@ export const OfficesView: React.FC = () => {
                 type="button"
                 onClick={() => void verifyOfficeLocation()}
                 disabled={verifying}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#F59E0B] px-3.5 py-2 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white cursor-pointer disabled:opacity-60"
               >
                 {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
                 {verifying ? 'Verifying...' : 'Verify Location'}
@@ -444,7 +444,7 @@ export const OfficesView: React.FC = () => {
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-md bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+                className="rounded-md bg-[#17243A] px-5 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
               >
                 {saving ? 'Saving...' : form.id ? 'Update Office' : 'Save Office'}
               </button>
@@ -453,7 +453,7 @@ export const OfficesView: React.FC = () => {
           <div className="lg:col-span-6">
             <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-600">
               <span>Click anywhere on the map to adjust the exact office pickup/drop pin</span>
-              {reverseLoading && <span className="text-[#1D4ED8]">Reading pin address...</span>}
+              {reverseLoading && <span className="text-[#17243A]">Reading pin address...</span>}
             </div>
             <RouteMap
               pickMode
@@ -463,7 +463,7 @@ export const OfficesView: React.FC = () => {
             />
             {form.verifiedDisplayName && (
               <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-                <span className="font-semibold text-[#0B1F3A]">Matched:</span> {form.verifiedDisplayName}
+                <span className="font-semibold text-[#17243A]">Matched:</span> {form.verifiedDisplayName}
                 {form.verificationProvider && <span className="ml-2 font-mono text-[10px] text-slate-400">({form.verificationProvider})</span>}
               </div>
             )}
@@ -477,7 +477,7 @@ export const OfficesView: React.FC = () => {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">{o.name}</h3>
+                  <h3 className="text-sm font-bold text-[#17243A]">{o.name}</h3>
                   <OfficeStatusBadge office={o} />
                 </div>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{o.address}</p>
@@ -495,7 +495,7 @@ export const OfficesView: React.FC = () => {
                 <button
                   onClick={() => openEdit(o)}
                   aria-label={`Edit ${o.name}`}
-                  className="rounded p-1.5 text-slate-500 hover:bg-blue-50 hover:text-[#1D4ED8] cursor-pointer"
+                  className="rounded p-1.5 text-slate-500 hover:bg-blue-50 hover:text-[#17243A] cursor-pointer"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
@@ -584,7 +584,7 @@ export const ShiftsView: React.FC = () => {
     <div className="space-y-6">
       <form onSubmit={handleAdd} className="rounded-lg border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-[#0B1F3A]">Create Shift Schedule</h2>
+          <h2 className="text-base font-bold text-[#17243A]">Create Shift Schedule</h2>
           <span className={`text-xs font-medium ${crosses ? 'text-[#D97706]' : 'text-slate-500'}`}>
             {crosses
               ? 'Overnight shift detected — drop ETAs roll automatically to the next calendar day'
@@ -628,7 +628,7 @@ export const ShiftsView: React.FC = () => {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
+            className="rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer disabled:opacity-60"
           >
             Add Shift
           </button>
@@ -674,7 +674,7 @@ export const ShiftsView: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {shifts.map((s) => (
               <tr key={s.id}>
-                <td className="px-4 py-3 font-semibold text-[#0B1F3A]">{s.name}</td>
+                <td className="px-4 py-3 font-semibold text-[#17243A]">{s.name}</td>
                 <td className="py-3 pr-4 capitalize text-slate-700">{s.type}</td>
                 <td className="py-3 pr-4 font-mono tabular-nums text-slate-700">
                   {formatTime12Hour(s.startTime)} – {formatTime12Hour(s.endTime)}

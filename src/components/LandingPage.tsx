@@ -29,29 +29,29 @@ export const LandingPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#0F172A]">
+    <div className="min-h-screen bg-white text-[#17243A]">
       {/* Strict 3-zone Top Bar Contract */}
       <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-8 px-6 py-4">
           <a
             href="#top"
-            className="text-xl font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap shrink-0"
+            className="text-xl font-extrabold tracking-tight text-[#17243A] whitespace-nowrap shrink-0"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             SmartCab
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
-            <a href="#routing" className="hover:text-[#0B1F3A] transition-colors whitespace-nowrap shrink-0">
+            <a href="#routing" className="hover:text-[#17243A] transition-colors whitespace-nowrap shrink-0">
               Routing
             </a>
-            <a href="#portals" className="hover:text-[#0B1F3A] transition-colors whitespace-nowrap shrink-0">
+            <a href="#portals" className="hover:text-[#17243A] transition-colors whitespace-nowrap shrink-0">
               Portals
             </a>
-            <a href="#pricing" className="hover:text-[#0B1F3A] transition-colors whitespace-nowrap shrink-0">
+            <a href="#pricing" className="hover:text-[#17243A] transition-colors whitespace-nowrap shrink-0">
               Plans
             </a>
-            <a href="#architecture" className="hover:text-[#0B1F3A] transition-colors whitespace-nowrap shrink-0">
+            <a href="#architecture" className="hover:text-[#17243A] transition-colors whitespace-nowrap shrink-0">
               Security
             </a>
           </nav>
@@ -59,7 +59,7 @@ export const LandingPage: React.FC = () => {
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={openWorkspace}
-              className="rounded-md bg-[#0B1F3A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#122B4E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="rounded-md bg-[#17243A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#122B4E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Open Workspace
             </button>
@@ -69,7 +69,7 @@ export const LandingPage: React.FC = () => {
 
       <main id="top">
         {/* Hero Split Section */}
-        <section className="bg-[#0B1F3A] text-white">
+        <section className="bg-[#17243A] text-white">
           <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-stretch gap-12 px-6 py-16 lg:grid-cols-12 lg:py-20">
             <div className="flex flex-col justify-center lg:col-span-6">
               <p className="text-sm font-medium text-[#F59E0B] tracking-wide">
@@ -87,7 +87,7 @@ export const LandingPage: React.FC = () => {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <button
                   onClick={openWorkspace}
-                  className="inline-flex items-center gap-2 rounded-md bg-[#F59E0B] px-6 py-3 text-sm font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-md bg-[#F59E0B] px-6 py-3 text-sm font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Launch Operations Console
                   <ArrowRight className="h-4 w-4" />
@@ -109,7 +109,7 @@ export const LandingPage: React.FC = () => {
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#071426]/80 via-[#071426]/20 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#101A2B]/80 via-[#101A2B]/20 to-transparent" />
                 <div className="absolute bottom-5 left-5 right-5 text-sm text-white/95">
                   <div className="font-semibold">Live Multi-Shift Dispatch</div>
                   <div className="mt-0.5 text-xs text-slate-200">
@@ -132,7 +132,7 @@ export const LandingPage: React.FC = () => {
             ].map((item) => (
               <div key={item.label} className="px-6 py-7">
                 <div className="text-xs font-medium text-slate-500">{item.label}</div>
-                <div className="mt-1 text-lg font-bold text-[#0B1F3A]">{item.value}</div>
+                <div className="mt-1 text-lg font-bold text-[#17243A]">{item.value}</div>
                 <div className="mt-1 text-xs text-slate-600">{item.sub}</div>
               </div>
             ))}
@@ -143,7 +143,7 @@ export const LandingPage: React.FC = () => {
         <section id="routing" className="mx-auto max-w-[1240px] px-6 py-20">
           <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
             <div className="lg:col-span-6">
-              <div className="overflow-hidden rounded-lg border border-slate-200 bg-[#0B1F3A]">
+              <div className="overflow-hidden rounded-lg border border-slate-200 bg-[#17243A]">
                 <img
                   src={cityCorridorImg}
                   alt="Aerial view of modern arterial highway interchange at dusk"
@@ -153,7 +153,7 @@ export const LandingPage: React.FC = () => {
               </div>
             </div>
             <div className="lg:col-span-6">
-              <h2 className="text-3xl font-bold tracking-tight text-[#0B1F3A]">
+              <h2 className="text-3xl font-bold tracking-tight text-[#17243A]">
                 Proximity by road connectivity, never by sector label.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-slate-600">
@@ -177,7 +177,7 @@ export const LandingPage: React.FC = () => {
                   },
                 ].map((step) => (
                   <div key={step.title}>
-                    <h3 className="text-sm font-bold text-[#0B1F3A]">{step.title}</h3>
+                    <h3 className="text-sm font-bold text-[#17243A]">{step.title}</h3>
                     <p className="mt-1 text-sm text-slate-600">{step.desc}</p>
                   </div>
                 ))}
@@ -190,7 +190,7 @@ export const LandingPage: React.FC = () => {
         <section id="portals" className="border-y border-slate-200 bg-[#F4F6F9] py-20">
           <div className="mx-auto max-w-[1240px] px-6">
             <div className="max-w-2xl">
-              <h2 className="text-3xl font-bold tracking-tight text-[#0B1F3A]">
+              <h2 className="text-3xl font-bold tracking-tight text-[#17243A]">
                 Dedicated workspaces for every role.
               </h2>
               <p className="mt-3 text-base text-slate-600">
@@ -249,14 +249,14 @@ export const LandingPage: React.FC = () => {
                   <button
                     key={card.title}
                     onClick={() => enterDemoRole(card.role, card.view)}
-                    className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-6 text-left transition-colors hover:border-[#0B1F3A] cursor-pointer"
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-6 text-left transition-colors hover:border-[#17243A] cursor-pointer"
                   >
                     <div>
-                      <Icon className="h-5 w-5 text-[#0B1F3A]" />
-                      <h3 className="mt-4 text-base font-bold text-[#0B1F3A]">{card.title}</h3>
+                      <Icon className="h-5 w-5 text-[#17243A]" />
+                      <h3 className="mt-4 text-base font-bold text-[#17243A]">{card.title}</h3>
                       <p className="mt-2 text-sm leading-relaxed text-slate-600">{card.desc}</p>
                     </div>
-                    <div className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-[#D97706] group-hover:text-[#0B1F3A] transition-colors">
+                    <div className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-[#D97706] group-hover:text-[#17243A] transition-colors">
                       Open Portal
                       <ArrowRight className="h-4 w-4" />
                     </div>
@@ -270,7 +270,7 @@ export const LandingPage: React.FC = () => {
         {/* Subscription Plans */}
         <section id="pricing" className="mx-auto max-w-[1240px] px-6 py-20">
           <div className="max-w-2xl">
-            <h2 className="text-3xl font-bold tracking-tight text-[#0B1F3A]">
+            <h2 className="text-3xl font-bold tracking-tight text-[#17243A]">
               Predictable plans built for multi-tenant scale.
             </h2>
             <p className="mt-3 text-base text-slate-600">
@@ -284,7 +284,7 @@ export const LandingPage: React.FC = () => {
               <div
                 key={plan.id}
                 className={`flex flex-col rounded-lg border p-7 ${
-                  idx === 1 ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white' : 'border-slate-200 bg-white text-[#0F172A]'
+                  idx === 1 ? 'border-[#17243A] bg-[#17243A] text-white' : 'border-slate-200 bg-white text-[#17243A]'
                 }`}
               >
                 <div className={`text-sm font-semibold ${idx === 1 ? 'text-[#F59E0B]' : 'text-slate-500'}`}>
@@ -306,7 +306,7 @@ export const LandingPage: React.FC = () => {
                 <ul className="mt-5 flex-1 space-y-2.5 text-sm">
                   {plan.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
-                      <Check className={`mt-0.5 h-4 w-4 shrink-0 ${idx === 1 ? 'text-[#F59E0B]' : 'text-[#0B1F3A]'}`} />
+                      <Check className={`mt-0.5 h-4 w-4 shrink-0 ${idx === 1 ? 'text-[#F59E0B]' : 'text-[#17243A]'}`} />
                       <span className={idx === 1 ? 'text-slate-100' : 'text-slate-700'}>{feat}</span>
                     </li>
                   ))}
@@ -316,8 +316,8 @@ export const LandingPage: React.FC = () => {
                   onClick={() => enterDemoRole('company_admin', 'subscriptions')}
                   className={`mt-7 w-full rounded-md py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
                     idx === 1
-                      ? 'bg-[#F59E0B] text-[#0B1F3A] hover:bg-[#D97706] hover:text-white'
-                      : 'border border-slate-300 text-[#0B1F3A] hover:bg-slate-50'
+                      ? 'bg-[#F59E0B] text-[#17243A] hover:bg-[#D97706] hover:text-white'
+                      : 'border border-slate-300 text-[#17243A] hover:bg-slate-50'
                   }`}
                 >
                   Configure Plan
@@ -331,7 +331,7 @@ export const LandingPage: React.FC = () => {
         <section id="architecture" className="border-t border-slate-200 bg-[#F4F6F9] py-20">
           <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-12 px-6 lg:grid-cols-12">
             <div className="lg:col-span-6">
-              <h2 className="text-3xl font-bold tracking-tight text-[#0B1F3A]">
+              <h2 className="text-3xl font-bold tracking-tight text-[#17243A]">
                 Privacy-first employee address protection.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-slate-600">
@@ -341,18 +341,18 @@ export const LandingPage: React.FC = () => {
               </p>
               <div className="mt-6 flex flex-wrap gap-6 text-sm text-slate-700">
                 <span className="inline-flex items-center gap-2 font-medium">
-                  <ShieldCheck className="h-4 w-4 text-[#0B1F3A]" />
+                  <ShieldCheck className="h-4 w-4 text-[#17243A]" />
                   Tenant isolation by company ID
                 </span>
                 <span className="inline-flex items-center gap-2 font-medium">
-                  <Users className="h-4 w-4 text-[#0B1F3A]" />
+                  <Users className="h-4 w-4 text-[#17243A]" />
                   Strict 5-role permissions
                 </span>
               </div>
               <div className="mt-8">
                 <button
                   onClick={() => (user ? setView('dashboard') : signInGoogle())}
-                  className="rounded-md bg-[#0B1F3A] px-6 py-3 text-sm font-semibold text-white hover:bg-[#122B4E] transition-colors cursor-pointer"
+                  className="rounded-md bg-[#17243A] px-6 py-3 text-sm font-semibold text-white hover:bg-[#122B4E] transition-colors cursor-pointer"
                 >
                   {user ? 'Go to Dashboard' : 'Sign In with Google'}
                 </button>
@@ -375,16 +375,16 @@ export const LandingPage: React.FC = () => {
       <footer className="border-t border-slate-200 bg-white py-10">
         <div className="mx-auto flex max-w-[1240px] flex-col items-start justify-between gap-4 px-6 text-sm text-slate-500 sm:flex-row sm:items-center">
           <div>
-            <span className="font-bold text-[#0B1F3A]">SmartCab</span> · Employee Transportation &amp; Cab Roster Platform
+            <span className="font-bold text-[#17243A]">SmartCab</span> · Employee Transportation &amp; Cab Roster Platform
           </div>
           <div className="flex items-center gap-6">
-            <button onClick={() => enterDemoRole('company_admin', 'dashboard')} className="hover:text-[#0B1F3A] cursor-pointer">
+            <button onClick={() => enterDemoRole('company_admin', 'dashboard')} className="hover:text-[#17243A] cursor-pointer">
               Company Console
             </button>
-            <button onClick={() => enterDemoRole('driver', 'driver_portal')} className="hover:text-[#0B1F3A] cursor-pointer">
+            <button onClick={() => enterDemoRole('driver', 'driver_portal')} className="hover:text-[#17243A] cursor-pointer">
               Driver Portal
             </button>
-            <button onClick={() => enterDemoRole('employee', 'employee_portal')} className="hover:text-[#0B1F3A] cursor-pointer">
+            <button onClick={() => enterDemoRole('employee', 'employee_portal')} className="hover:text-[#17243A] cursor-pointer">
               Employee Portal
             </button>
           </div>

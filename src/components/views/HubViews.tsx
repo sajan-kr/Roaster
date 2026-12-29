@@ -56,15 +56,15 @@ const TabBar: React.FC<{
   active: string;
   onChange: (id: string) => void;
 }> = ({ tabs, active, onChange }) => (
-  <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3">
+  <div className="flex flex-wrap gap-1.5 border-b border-[#E3E8EF] pb-3">
     {tabs.map((tab) => (
       <button
         key={tab.id}
         onClick={() => onChange(tab.id)}
         className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
           active === tab.id
-            ? 'bg-[#1D4ED8] text-white'
-            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            ? 'bg-[#17243A] text-white'
+            : 'bg-white border border-[#E3E8EF] text-[#202B3C] hover:bg-[#F4F6F9]'
         }`}
       >
         {tab.label}
@@ -80,8 +80,8 @@ export const FleetHubView: React.FC<{ initialTab?: 'vehicles' | 'drivers' | 'ven
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Cab &amp; Fleet Management</h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <h1 className="text-xl font-bold tracking-tight text-[#17243A] sm:text-2xl">Cab &amp; Fleet Management</h1>
+        <p className="mt-1 text-sm text-[#697586]">
           Manage 4-seater &amp; 6-seater cabs, passenger capacities, drivers, and transport vendors in one place.
         </p>
       </div>
@@ -110,8 +110,8 @@ export const ShiftScheduleHubView: React.FC<{ initialTab?: 'shifts' | 'offices' 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Shift Management</h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <h1 className="text-xl font-bold tracking-tight text-[#17243A] sm:text-2xl">Shift Management</h1>
+        <p className="mt-1 text-sm text-[#697586]">
           Configure office locations and working shifts, including overnight shifts that cross midnight.
         </p>
       </div>
@@ -164,6 +164,7 @@ export const RoutesAndMapView: React.FC = () => {
   } = useApp();
 
   const [selectedCabId, setSelectedCabId] = useState<string | null>(null);
+  const [compactCards, setCompactCards] = useState(false);
   const [confirmDeleteRoster, setConfirmDeleteRoster] = useState(false);
   const [deletingRoster, setDeletingRoster] = useState(false);
   const [autoAssigning, setAutoAssigning] = useState(false);
@@ -384,20 +385,20 @@ export const RoutesAndMapView: React.FC = () => {
     return (
       <div className="space-y-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Route Management &amp; Map</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#17243A]">Route Management &amp; Map</h1>
           <p className="mt-1 text-sm text-slate-600">
             View cab pickup/drop routes on the interactive map, manage assignments, and download driver sheets.
           </p>
         </div>
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
           <MapPin className="h-9 w-9 text-slate-400" />
-          <h2 className="mt-3 text-base font-bold text-[#0B1F3A]">No active roster yet</h2>
+          <h2 className="mt-3 text-base font-bold text-[#17243A]">No active roster yet</h2>
           <p className="mt-1 max-w-md text-sm text-slate-500">
             Generate your first roster in Route Planning to see color-coded cab routes, numbered pickup stops, and downloadable driver sheets.
           </p>
           <button
             onClick={() => setView('create_roster')}
-            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1E40AF] cursor-pointer"
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#17243A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1E2F4A] cursor-pointer"
           >
             <CalendarPlus className="h-4 w-4" />
             Create New Route / Roster
@@ -412,7 +413,7 @@ export const RoutesAndMapView: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Route Management &amp; Map</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-[#17243A]">Route Management &amp; Map</h1>
             <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
               {getRouteModeLabel(activeRoster.routingMode)}
             </span>
@@ -427,7 +428,7 @@ export const RoutesAndMapView: React.FC = () => {
             <select
               value={activeRoster.id}
               onChange={(e) => setActiveRosterId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-[#0B1F3A]"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-[#17243A]"
             >
               {rosters.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -438,13 +439,13 @@ export const RoutesAndMapView: React.FC = () => {
           )}
           <button
             onClick={() => setView('create_roster')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-blue-50 px-3 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#17243A] bg-blue-50 px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-blue-100 cursor-pointer"
           >
             <CalendarPlus className="h-3.5 w-3.5" /> New
           </button>
           <button
             onClick={() => void duplicateRoster(activeRoster.id)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
           >
             <Copy className="h-3.5 w-3.5" /> Duplicate
           </button>
@@ -453,7 +454,7 @@ export const RoutesAndMapView: React.FC = () => {
               onClick={() => void handleRecalculate(undefined, false)}
               disabled={recalcRouteId !== null}
               title="Recalculate unedited routes (preserves manually adjusted routes)"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
             >
               {recalcRouteId === '__all__' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
               Recalculate
@@ -463,7 +464,7 @@ export const RoutesAndMapView: React.FC = () => {
             <button
               onClick={() => void handleAutoAssignCabs()}
               disabled={autoAssigning}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-60 cursor-pointer"
             >
               {autoAssigning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Car className="h-3.5 w-3.5" />}
               Auto Assign Cabs
@@ -473,7 +474,7 @@ export const RoutesAndMapView: React.FC = () => {
             <button
               onClick={() => void handleRetryEligibleUnassigned()}
               disabled={retryingUnassigned}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-white px-3 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#17243A] bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-blue-50 disabled:opacity-60 cursor-pointer"
             >
               {retryingUnassigned ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
               Retry Eligible Unassigned
@@ -490,7 +491,7 @@ export const RoutesAndMapView: React.FC = () => {
           {activeRoster.status !== 'locked' && (
             <button
               onClick={() => updateRosterStatus(activeRoster.id, 'locked')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
             >
               <Lock className="h-3.5 w-3.5" /> Lock
             </button>
@@ -509,7 +510,7 @@ export const RoutesAndMapView: React.FC = () => {
 
       {(activeRoster.status === 'approved' || activeRoster.status === 'locked') && (
         <div className="rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-xs text-slate-800 flex items-center gap-2">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-[#0B1F3A]" />
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#17243A]" />
           <span>
             <strong>v{activeRoster.versionNumber || 1} ({activeRoster.status.toUpperCase()})</strong> is preserved and read-only. Click <strong>Duplicate</strong> or <strong>New</strong> to create an editable draft version without overwriting history.
           </span>
@@ -520,11 +521,11 @@ export const RoutesAndMapView: React.FC = () => {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Total Routes</div>
-          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#0B1F3A]">{kpis.totalRoutes}</div>
+          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#17243A]">{kpis.totalRoutes}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Active</div>
-          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#1D4ED8]">{kpis.activeRoutes}</div>
+          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#17243A]">{kpis.activeRoutes}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Locked / Done</div>
@@ -536,11 +537,11 @@ export const RoutesAndMapView: React.FC = () => {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Assigned Cabs</div>
-          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#0B1F3A]">{kpis.assignedVehicles}</div>
+          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#17243A]">{kpis.assignedVehicles}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Assigned Emp</div>
-          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#1D4ED8]">{kpis.assignedEmpCount}</div>
+          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#17243A]">{kpis.assignedEmpCount}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Unassigned</div>
@@ -548,7 +549,7 @@ export const RoutesAndMapView: React.FC = () => {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-[11px] text-slate-500">Utilization</div>
-          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#0B1F3A]">{kpis.utilPct}%</div>
+          <div className="mt-0.5 text-lg font-bold tabular-nums text-[#17243A]">{kpis.utilPct}%</div>
         </div>
       </div>
 
@@ -556,9 +557,9 @@ export const RoutesAndMapView: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         <button
           onClick={() => exportRowsToExcel(`smartcab_roster_${activeRoster.rosterDate}.xlsx`, 'Roster', buildRosterExportRows(activeRoster))}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Excel Roster
+          <Download className="h-3.5 w-3.5 text-[#17243A]" /> Excel Roster
         </button>
         <button
           onClick={() =>
@@ -567,31 +568,31 @@ export const RoutesAndMapView: React.FC = () => {
               officeAddress: office?.address,
             })
           }
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> PDF Cab-wise Roster
+          <Download className="h-3.5 w-3.5 text-[#17243A]" /> PDF Cab-wise Roster
         </button>
         <button
           onClick={() => exportRowsToExcel(`smartcab_employee_roster_${activeRoster.rosterDate}.xlsx`, 'Employees', buildEmployeeReportRows(employees, [activeRoster]))}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Employee-wise Roster
+          <Download className="h-3.5 w-3.5 text-[#17243A]" /> Employee-wise Roster
         </button>
         <button
           onClick={() => exportDriverRouteSheetPdf(activeRoster, activeCompany?.name || 'SmartCab')}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Driver Route Sheet (PDF)
+          <Download className="h-3.5 w-3.5 text-[#17243A]" /> Driver Route Sheet (PDF)
         </button>
         <button
           onClick={() => exportRowsToCsv(`smartcab_allocation_v${activeRoster.versionNumber || 1}_${activeRoster.rosterDate}.csv`, buildAllocationReportRows(activeRoster, employees))}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
-          <Download className="h-3.5 w-3.5 text-[#1D4ED8]" /> Allocation Report (CSV)
+          <Download className="h-3.5 w-3.5 text-[#17243A]" /> Allocation Report (CSV)
         </button>
         <button
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
         >
           <Printer className="h-3.5 w-3.5 text-slate-600" /> Print View
         </button>
@@ -613,6 +614,28 @@ export const RoutesAndMapView: React.FC = () => {
       />
 
       {/* Main Split View: Cab Cards + Interactive Map */}
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-[#697586]">
+          {activeRoster.routes.length} vehicle route{activeRoster.routes.length === 1 ? '' : 's'}
+        </span>
+        <div className="inline-flex rounded-lg border border-[#E3E8EF] bg-white p-0.5 text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setCompactCards(false)}
+            className={`rounded-md px-2.5 py-1 cursor-pointer transition-colors ${!compactCards ? 'bg-[#17243A] text-white' : 'text-[#697586] hover:text-[#17243A]'}`}
+          >
+            Expanded
+          </button>
+          <button
+            type="button"
+            onClick={() => setCompactCards(true)}
+            className={`rounded-md px-2.5 py-1 cursor-pointer transition-colors ${compactCards ? 'bg-[#17243A] text-white' : 'text-[#697586] hover:text-[#17243A]'}`}
+          >
+            Compact
+          </button>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-5 max-h-[720px] overflow-y-auto pr-1">
           {activeRoster.routes.map((rt) => {
@@ -642,9 +665,9 @@ export const RoutesAndMapView: React.FC = () => {
                 }}
                 className={`rounded-xl border bg-white p-4 transition-colors cursor-pointer ${
                   isDropHover
-                    ? 'border-2 border-dashed border-[#1D4ED8] bg-blue-50/40'
+                    ? 'border-2 border-dashed border-[#17243A] bg-blue-50/40'
                     : isSelected
-                    ? 'border-[#1D4ED8] bg-blue-50/20'
+                    ? 'border-[#17243A] bg-blue-50/20'
                     : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
@@ -652,8 +675,8 @@ export const RoutesAndMapView: React.FC = () => {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: rt.color }} />
-                      <span className="text-sm font-bold text-[#0B1F3A]">{rt.routeName || rt.routeLabel}</span>
-                      <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                      <span className="text-sm font-bold text-[#17243A]">{rt.routeName || rt.routeLabel}</span>
+                      <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#17243A]">
                         {getCabSeatBadge(rt.capacity)}
                       </span>
                       <span className={`text-xs font-semibold ${overCap ? 'text-red-700' : 'text-slate-600'}`}>
@@ -676,7 +699,7 @@ export const RoutesAndMapView: React.FC = () => {
                       {' · '}
                       <span className="font-medium text-slate-700">{getSequenceMethodLabel(rt.sequenceMethod)}</span>
                     </div>
-                    <div className="mt-0.5 text-[11px] font-medium text-[#0B1F3A]/80">
+                    <div className="mt-0.5 text-[11px] font-medium text-[#17243A]/80">
                       {rt.tripType === 'pickup' ? (
                         <>Final destination: <span className="font-semibold">{rt.officeName}</span></>
                       ) : (
@@ -690,7 +713,7 @@ export const RoutesAndMapView: React.FC = () => {
                         <div className="font-sans text-[11px] font-medium text-amber-800">Address-based est.</div>
                       ) : (
                         <>
-                          <div className="font-bold text-[#0B1F3A]">{rt.totalDistanceKm} km</div>
+                          <div className="font-bold text-[#17243A]">{rt.totalDistanceKm} km</div>
                           <div className="text-slate-500">{rt.totalDurationMin} min</div>
                         </>
                       )}
@@ -732,7 +755,7 @@ export const RoutesAndMapView: React.FC = () => {
                       onClick={() => void handleCapacitySwitch(rt.id, 4, false)}
                       className={`rounded border px-2 py-1 font-semibold cursor-pointer ${
                         rt.capacity === 4
-                          ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                          ? 'border-[#17243A] bg-blue-50 text-[#17243A]'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
@@ -744,7 +767,7 @@ export const RoutesAndMapView: React.FC = () => {
                       onClick={() => void handleCapacitySwitch(rt.id, 6, false)}
                       className={`rounded border px-2 py-1 font-semibold cursor-pointer ${
                         rt.capacity === 6
-                          ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                          ? 'border-[#17243A] bg-blue-50 text-[#17243A]'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
@@ -829,6 +852,29 @@ export const RoutesAndMapView: React.FC = () => {
                 </div>
 
                 {/* Numbered Stops with Grouped Drop Policy Headers */}
+                {compactCards ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E3E8EF] pt-2.5 text-[11px] text-[#697586]">
+                    <span>
+                      {rt.stops.length} stop{rt.stops.length === 1 ? '' : 's'}
+                      {rt.tripType === 'drop' && (
+                        <>
+                          {' · '}
+                          <span className="font-semibold text-[#17243A]">{rt.femaleCount || 0}F</span>
+                          {' / '}
+                          <span className="font-semibold text-[#17243A]">{rt.maleCount || 0}M</span>
+                          {(rt.unspecifiedGenderCount || 0) > 0 && (
+                            <> / <span className="font-semibold text-[#B57B10]">{rt.unspecifiedGenderCount} Review</span></>
+                          )}
+                        </>
+                      )}
+                    </span>
+                    {rt.tripType === 'drop' && rt.finalDropEmployeeName && (
+                      <span className="truncate font-semibold text-[#17243A]">
+                        Last: {rt.finalDropEmployeeName}
+                      </span>
+                    )}
+                  </div>
+                ) : (
                 <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
                   {rt.stops.map((s, idx) => {
                     const isEst = s.locationSource === 'address_estimate' || s.lat === null || s.lat === undefined;
@@ -847,7 +893,7 @@ export const RoutesAndMapView: React.FC = () => {
                               dp === 'female_first'
                                 ? 'bg-pink-50 text-pink-900'
                                 : dp === 'male_last'
-                                ? 'bg-slate-100 text-[#0B1F3A]'
+                                ? 'bg-slate-100 text-[#17243A]'
                                 : 'bg-amber-50 text-amber-900'
                             }`}
                           >
@@ -892,7 +938,7 @@ export const RoutesAndMapView: React.FC = () => {
                             setDropTargetStopKey(null);
                           }}
                           className={`flex items-start justify-between gap-2 py-2 text-xs ${
-                            isStopDropTarget ? 'border-t-2 border-t-[#1D4ED8] bg-blue-50/40' : ''
+                            isStopDropTarget ? 'border-t-2 border-t-[#17243A] bg-blue-50/40' : ''
                           } ${
                             activeRoster.status === 'draft' ? 'cursor-grab active:cursor-grabbing' : ''
                           }`}
@@ -903,11 +949,11 @@ export const RoutesAndMapView: React.FC = () => {
                               <GripVertical className="h-3.5 w-3.5 mt-0.5 text-slate-300 shrink-0" />
                             )}
                             <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#0B1F3A]">
-                                <span className="font-mono text-[#1D4ED8]">{s.sequence}.</span>
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#17243A]">
+                                <span className="font-mono text-[#17243A]">{s.sequence}.</span>
                                 <span>{s.employeeName}</span>
                                 {isLast && (
-                                  <span className="rounded bg-[#0B1F3A] px-1.5 py-0 text-[9px] font-bold text-[#F5C518]">
+                                  <span className="rounded bg-[#17243A] px-1.5 py-0 text-[9px] font-bold text-[#F4BC36]">
                                     LAST DROP
                                   </span>
                                 )}
@@ -991,6 +1037,7 @@ export const RoutesAndMapView: React.FC = () => {
                     );
                   })}
                 </div>
+                )}
 
                 {/* Add Employee to Route */}
                 {activeRoster.status === 'draft' && rt.stops.length < rt.capacity && eligibleToAdd.length > 0 && (
@@ -1014,7 +1061,7 @@ export const RoutesAndMapView: React.FC = () => {
                         setAddEmpPick((prev) => ({ ...prev, [rt.id]: '' }));
                       }}
                       disabled={!pickEmpId}
-                      className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded bg-[#17243A] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                     >
                       <UserPlus className="h-3 w-3" /> Add
                     </button>
@@ -1032,7 +1079,7 @@ export const RoutesAndMapView: React.FC = () => {
                 </div>
                 <button
                   onClick={() => setView('address_verification')}
-                  className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                  className="text-[11px] font-semibold text-[#17243A] hover:underline cursor-pointer"
                 >
                   Open Verification →
                 </button>
@@ -1072,7 +1119,7 @@ export const RoutesAndMapView: React.FC = () => {
                                 e.target.value = '';
                               }
                             }}
-                            className="flex-1 rounded border border-amber-300 bg-white px-2 py-0.5 text-[10px] text-[#0B1F3A]"
+                            className="flex-1 rounded border border-amber-300 bg-white px-2 py-0.5 text-[10px] text-[#17243A]"
                           >
                             <option value="">+ Add manually to open route...</option>
                             {openRoutes.map((rt) => (
@@ -1104,11 +1151,11 @@ export const RoutesAndMapView: React.FC = () => {
 
       {/* Delete Roster Inline Confirm Modal */}
       {confirmDeleteRoster && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-bold text-[#0B1F3A]">Delete Roster?</h3>
+            <h3 className="text-base font-bold text-[#17243A]">Delete Roster?</h3>
             <p className="mt-2 text-xs text-slate-600">
-              Permanently delete the roster for <span className="font-semibold text-[#0B1F3A]">{activeRoster.rosterDate} — {activeRoster.shiftName}</span> ({activeRoster.routes.length} routes)?
+              Permanently delete the roster for <span className="font-semibold text-[#17243A]">{activeRoster.rosterDate} — {activeRoster.shiftName}</span> ({activeRoster.routes.length} routes)?
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1132,15 +1179,15 @@ export const RoutesAndMapView: React.FC = () => {
 
       {/* Capacity Split Inline Confirm Modal */}
       {splitConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start gap-3">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
               <div>
-                <h3 className="text-base font-bold text-[#0B1F3A]">Confirm Split to 4-Seater Cabs</h3>
+                <h3 className="text-base font-bold text-[#17243A]">Confirm Split to 4-Seater Cabs</h3>
                 <p className="mt-1.5 text-xs text-slate-600">{splitConfirm.message}</p>
                 {splitConfirm.proposedSplitSizes.length > 0 && (
-                  <p className="mt-2 text-xs font-medium text-[#1D4ED8]">
+                  <p className="mt-2 text-xs font-medium text-[#17243A]">
                     Proposed balanced cabs: {splitConfirm.proposedSplitSizes.map((sz, i) => `Cab ${i + 1}: ${sz} pax`).join(' · ')}
                   </p>
                 )}
@@ -1158,7 +1205,7 @@ export const RoutesAndMapView: React.FC = () => {
                 type="button"
                 disabled={changingCapRouteId === splitConfirm.routeId}
                 onClick={() => void handleCapacitySwitch(splitConfirm.routeId, splitConfirm.newSeats, true)}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] cursor-pointer disabled:opacity-60"
               >
                 {changingCapRouteId === splitConfirm.routeId && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Split &amp; Re-optimize
@@ -1180,7 +1227,7 @@ export const SettingsHubView: React.FC<{
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Settings</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-[#17243A]">Settings</h1>
         <p className="mt-1 text-sm text-slate-600">
           Update your company profile, language preference, integrations, plan, notifications, and audit history.
         </p>
@@ -1201,8 +1248,8 @@ export const SettingsHubView: React.FC<{
       {tab === 'language' && (
         <section className="max-w-lg rounded-xl border border-slate-200 bg-white p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Globe className="h-5 w-5 text-[#1D4ED8]" />
-            <h2 className="text-base font-bold text-[#0B1F3A]">Display Language</h2>
+            <Globe className="h-5 w-5 text-[#17243A]" />
+            <h2 className="text-base font-bold text-[#17243A]">Display Language</h2>
           </div>
           <p className="text-xs text-slate-600">
             Choose the navigation and action label language for your workspace.
@@ -1211,19 +1258,19 @@ export const SettingsHubView: React.FC<{
             <button
               onClick={() => setLanguage('en')}
               className={`rounded-xl border p-4 text-left cursor-pointer ${
-                language === 'en' ? 'border-[#1D4ED8] bg-blue-50' : 'border-slate-200 hover:bg-slate-50'
+                language === 'en' ? 'border-[#17243A] bg-blue-50' : 'border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <div className="text-sm font-bold text-[#0B1F3A]">English</div>
+              <div className="text-sm font-bold text-[#17243A]">English</div>
               <div className="text-xs text-slate-500">Default workspace language</div>
             </button>
             <button
               onClick={() => setLanguage('hi')}
               className={`rounded-xl border p-4 text-left cursor-pointer ${
-                language === 'hi' ? 'border-[#1D4ED8] bg-blue-50' : 'border-slate-200 hover:bg-slate-50'
+                language === 'hi' ? 'border-[#17243A] bg-blue-50' : 'border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <div className="text-sm font-bold text-[#0B1F3A]">हिन्दी (Hindi)</div>
+              <div className="text-sm font-bold text-[#17243A]">हिन्दी (Hindi)</div>
               <div className="text-xs text-slate-500">Primary labels in Hindi</div>
             </button>
           </div>

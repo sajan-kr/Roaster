@@ -1154,6 +1154,7 @@ export function updateCompany(id: string, patch: Partial<Company>): Company | nu
       timezone: patch.settings?.timezone ?? existing.settings?.timezone ?? 'Asia/Kolkata',
       language: patch.settings?.language ?? existing.settings?.language,
       femaleFirstDropPolicy: patch.settings?.femaleFirstDropPolicy ?? existing.settings?.femaleFirstDropPolicy ?? true,
+      defaultCabPreference: patch.settings?.defaultCabPreference ?? existing.settings?.defaultCabPreference ?? 'auto',
     },
     id: existing.id,
     updatedAt: now,

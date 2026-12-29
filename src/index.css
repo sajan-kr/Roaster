@@ -6,26 +6,46 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-navy-950: #071426;
-  --color-navy-900: #0B1F3A;
-  --color-navy-800: #122B4E;
-  --color-navy-700: #1B3B66;
-  --color-primary-blue: #1D4ED8;
-  --color-primary-blue-hover: #1E40AF;
-  --color-canary: #F5C518;
-  --color-canary-hover: #EAB308;
-  --color-amber-accent: #F5C518;
-  --color-amber-hover: #EAB308;
-  --color-canvas: #F8FAFC;
+  /* SmartCab Enterprise Design System */
+  --color-navy-950: #101A2B;
+  --color-navy-900: #17243A;
+  --color-navy-800: #1E2F4A;
+  --color-navy-700: #293F61;
+
+  --color-canary: #F4BC36;
+  --color-canary-hover: #E0A822;
+  --color-canary-soft: #FEF8E7;
+
+  --color-teal-brand: #168C83;
+  --color-teal-hover: #117169;
+  --color-teal-soft: #E9F6F5;
+
+  --color-canvas: #F4F6F9;
+  --color-surface: #FFFFFF;
+  --color-ink: #202B3C;
+  --color-ink-muted: #697586;
+  --color-line: #E3E8EF;
+
+  --color-warn: #D99A20;
+  --color-warn-soft: #FDF6E7;
+  --color-err: #D9534F;
+  --color-err-soft: #FDF0F0;
+
+  /* Legacy alias harmonization so older classes inherit brand palette */
+  --color-primary-blue: #17243A;
+  --color-primary-blue-hover: #1E2F4A;
+  --color-amber-accent: #F4BC36;
+  --color-amber-hover: #E0A822;
 }
 
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0b1f3a;
+    background-color: #f4f6f9;
+    color: #202b3c;
     margin: 0;
+    -webkit-font-smoothing: antialiased;
   }
 
   h1,
@@ -36,6 +56,7 @@
   h6 {
     font-family: var(--font-display);
     text-wrap: balance;
+    color: #17243a;
   }
 }
 

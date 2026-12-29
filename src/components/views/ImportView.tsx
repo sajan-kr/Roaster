@@ -162,7 +162,7 @@ export const ImportView: React.FC = () => {
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-lg border border-slate-200 bg-white p-6 lg:col-span-8">
-          <h2 className="text-base font-bold text-[#0B1F3A]">Upload Excel or CSV Roster</h2>
+          <h2 className="text-base font-bold text-[#17243A]">Upload Excel or CSV Roster</h2>
           <p className="mt-1 text-xs text-slate-600">
             Validates required columns, detects duplicate Employee IDs, and flags addresses that need GPS geocoding.
           </p>
@@ -198,9 +198,9 @@ export const ImportView: React.FC = () => {
             </div>
           </div>
 
-          <label className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-[#F4F6F9] px-6 py-10 text-center hover:border-[#0B1F3A] transition-colors">
-            <Upload className="h-6 w-6 text-[#0B1F3A]" />
-            <span className="mt-2 text-sm font-semibold text-[#0B1F3A]">
+          <label className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-[#F4F6F9] px-6 py-10 text-center hover:border-[#17243A] transition-colors">
+            <Upload className="h-6 w-6 text-[#17243A]" />
+            <span className="mt-2 text-sm font-semibold text-[#17243A]">
               {fileName ? fileName : 'Choose .xlsx or .csv file'}
             </span>
             <span className="mt-1 text-xs text-slate-500">
@@ -212,13 +212,13 @@ export const ImportView: React.FC = () => {
 
         <div className="space-y-4 lg:col-span-4">
           <div className="rounded-lg border border-slate-200 bg-white p-6">
-            <h3 className="text-sm font-bold text-[#0B1F3A]">Sample Import Template</h3>
+            <h3 className="text-sm font-bold text-[#17243A]">Sample Import Template</h3>
             <p className="mt-1 text-xs text-slate-600">
               Download a formatted Excel template showing the exact column headers accepted by SmartCab.
             </p>
             <button
               onClick={downloadSampleEmployeeTemplate}
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
             >
               <Download className="h-4 w-4" />
               Download Sample Excel
@@ -226,13 +226,13 @@ export const ImportView: React.FC = () => {
           </div>
 
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-6">
-            <h3 className="text-sm font-bold text-[#0B1F3A]">Demo Stress Test (100 Employees)</h3>
+            <h3 className="text-sm font-bold text-[#17243A]">Demo Stress Test (100 Employees)</h3>
             <p className="mt-1 text-xs text-amber-900">
               Load 100 clearly marked sample employees across Mohali, Chandigarh, Zirakpur, Panchkula, Kharar, and Sunny Enclave (including 3 invalid addresses) to test batch routing.
             </p>
             <button
               onClick={load100Demo}
-              className="mt-4 w-full rounded-md bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
+              className="mt-4 w-full rounded-md bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#122B4E] cursor-pointer"
             >
               Load 100 Sample Employees
             </button>
@@ -244,14 +244,14 @@ export const ImportView: React.FC = () => {
         <section className="rounded-lg border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-[#0B1F3A]">Validation Preview</h3>
+              <h3 className="text-base font-bold text-[#17243A]">Validation Preview</h3>
               <p className="text-xs text-slate-600 tabular-nums">
                 {preview.length} rows · {dupCount} duplicates · {geocodeNeeded} need geocoding
               </p>
             </div>
             <button
               onClick={commitImport}
-              className="rounded-md bg-[#F59E0B] px-5 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-[#D97706] hover:text-white cursor-pointer"
+              className="rounded-md bg-[#F59E0B] px-5 py-2 text-xs font-bold text-[#17243A] hover:bg-[#D97706] hover:text-white cursor-pointer"
             >
               Import Valid Rows
             </button>
@@ -273,7 +273,7 @@ export const ImportView: React.FC = () => {
                 {preview.slice(0, 50).map((r) => (
                   <tr key={r.rowNum}>
                     <td className="py-2 pr-3 font-mono text-slate-500">{r.rowNum}</td>
-                    <td className="py-2 pr-3 font-mono text-[#0B1F3A]">{r.employeeCode || '-'}</td>
+                    <td className="py-2 pr-3 font-mono text-[#17243A]">{r.employeeCode || '-'}</td>
                     <td className="py-2 pr-3 text-slate-700">{r.name || '-'}</td>
                     <td className="py-2 pr-3 text-slate-700">{r.city || '-'}</td>
                     <td className="py-2 pr-3 font-mono text-[11px] text-slate-600">

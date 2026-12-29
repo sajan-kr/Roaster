@@ -457,7 +457,7 @@ export const AddressVerificationView: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A]">Address Verification</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#17243A]">Address Verification</h1>
           <p className="mt-1 text-sm text-slate-600">
             Multi-strategy geocoding with strict city, state, sector, block, and PIN validation. Approximate or mismatched results never auto-verify.
           </p>
@@ -466,7 +466,7 @@ export const AddressVerificationView: React.FC = () => {
           <button
             onClick={() => void handleAudit()}
             disabled={auditing || employees.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
             {auditing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />}
             Audit Coordinates
@@ -474,7 +474,7 @@ export const AddressVerificationView: React.FC = () => {
           <button
             onClick={() => void handleVerifyAll(true)}
             disabled={batchRunning || employees.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Retry Failed Only
@@ -482,7 +482,7 @@ export const AddressVerificationView: React.FC = () => {
           <button
             onClick={() => void handleVerifyAll(false)}
             disabled={batchRunning || employees.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E2F4A] disabled:opacity-50 cursor-pointer"
           >
             {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             {batchRunning ? 'Verifying...' : 'Verify All Employee Addresses'}
@@ -494,19 +494,19 @@ export const AddressVerificationView: React.FC = () => {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <button
           onClick={() => setStatusFilter('all')}
-          className={`rounded-lg border p-3 text-left cursor-pointer ${statusFilter === 'all' ? 'border-[#0B1F3A] bg-slate-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+          className={`rounded-lg border p-3 text-left cursor-pointer ${statusFilter === 'all' ? 'border-[#17243A] bg-slate-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
         >
           <div className="text-[11px] font-medium text-slate-500">All Employees</div>
-          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{employees.length}</div>
+          <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{employees.length}</div>
         </button>
         {(['auto_verified', 'locality_verified', 'manually_verified', 'approximate', 'needs_review', 'failed'] as EmployeeVerificationStatus[]).map((st) => (
           <button
             key={st}
             onClick={() => setStatusFilter(statusFilter === st ? 'all' : st)}
-            className={`rounded-lg border p-3 text-left cursor-pointer ${statusFilter === st ? 'border-[#0B1F3A] ring-1 ring-[#0B1F3A]' : 'border-slate-200 hover:bg-slate-50'} bg-white`}
+            className={`rounded-lg border p-3 text-left cursor-pointer ${statusFilter === st ? 'border-[#17243A] ring-1 ring-[#17243A]' : 'border-slate-200 hover:bg-slate-50'} bg-white`}
           >
             <div className="text-[11px] font-medium text-slate-500 truncate">{VERIFICATION_STATUS_LABELS[st]}</div>
-            <div className="mt-0.5 text-xl font-bold tabular-nums text-[#0B1F3A]">{counts[st]}</div>
+            <div className="mt-0.5 text-xl font-bold tabular-nums text-[#17243A]">{counts[st]}</div>
           </button>
         ))}
       </div>
@@ -514,7 +514,7 @@ export const AddressVerificationView: React.FC = () => {
       {batchProgress && (batchRunning || batchProgress.done > 0) && (
         <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-semibold text-[#0B1F3A]">
+            <div className="font-semibold text-[#17243A]">
               {batchRunning
                 ? `Verifying ${Math.min(batchProgress.done + 1, batchProgress.total)} of ${batchProgress.total}: ${batchProgress.currentName}`
                 : `Finished verifying ${batchProgress.done}/${batchProgress.total} addresses`}
@@ -541,7 +541,7 @@ export const AddressVerificationView: React.FC = () => {
           </div>
           <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-blue-100">
             <div
-              className="h-full bg-[#1D4ED8] transition-all"
+              className="h-full bg-[#17243A] transition-all"
               style={{ width: `${batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}%` }}
             />
           </div>
@@ -556,7 +556,7 @@ export const AddressVerificationView: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search employee, locality, PIN..."
-            className="w-64 rounded-md border border-slate-300 pl-8 pr-3 py-2 text-xs focus:border-[#0B1F3A] focus:outline-none"
+            className="w-64 rounded-md border border-slate-300 pl-8 pr-3 py-2 text-xs focus:border-[#17243A] focus:outline-none"
           />
         </div>
         <select
@@ -591,7 +591,7 @@ export const AddressVerificationView: React.FC = () => {
               return (
                 <tr key={emp.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
-                    <div className="font-semibold text-[#0B1F3A]">{emp.name}</div>
+                    <div className="font-semibold text-[#17243A]">{emp.name}</div>
                     <div className="font-mono text-[11px] text-slate-500">{formatEmployeeIdDisplay(emp.employeeCode)}</div>
                   </td>
                   <td className="py-3 pr-4 max-w-[230px]">
@@ -639,13 +639,13 @@ export const AddressVerificationView: React.FC = () => {
                       <button
                         onClick={() => void handleRetryOne(emp)}
                         disabled={retryingId === emp.id}
-                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#17243A] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                       >
                         {retryingId === emp.id ? 'Checking...' : 'Retry'}
                       </button>
                       <button
                         onClick={() => openPinModal(emp)}
-                        className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded bg-[#17243A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E2F4A] cursor-pointer"
                       >
                         <MapPin className="h-3 w-3" /> Pin on Map
                       </button>
@@ -669,11 +669,11 @@ export const AddressVerificationView: React.FC = () => {
 
       {/* Interactive Pin Adjustment Modal */}
       {pinTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071426]/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101A2B]/65 p-4">
           <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-xl space-y-4">
             <div className="flex items-start justify-between">
               <div>
-                <h2 className="text-lg font-bold text-[#0B1F3A]">Adjust &amp; Confirm Pickup Pin</h2>
+                <h2 className="text-lg font-bold text-[#17243A]">Adjust &amp; Confirm Pickup Pin</h2>
                 <p className="text-xs text-slate-500">
                   {pinTarget.name} ({formatEmployeeIdDisplay(pinTarget.employeeCode)}) · {[pinTarget.address?.addressLine, pinTarget.city, pinTarget.address?.pinCode].filter(Boolean).join(', ')}
                 </p>
@@ -696,26 +696,26 @@ export const AddressVerificationView: React.FC = () => {
               </div>
               <button
                 onClick={() => void handleSearchPin()}
-                className="rounded-md bg-[#F59E0B] px-4 py-2 text-xs font-bold text-[#0B1F3A] cursor-pointer"
+                className="rounded-md bg-[#F59E0B] px-4 py-2 text-xs font-bold text-[#17243A] cursor-pointer"
               >
                 Search Candidates
               </button>
               <button
                 type="button"
                 onClick={() => void handleSearchPin(buildShorterLocalityQuery(pinTarget))}
-                className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 cursor-pointer"
+                className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#17243A] hover:bg-slate-50 cursor-pointer"
               >
                 Search Shorter Locality
               </button>
             </div>
             <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-              <span className="font-semibold text-[#0B1F3A]">Original Address:</span>{' '}
+              <span className="font-semibold text-[#17243A]">Original Address:</span>{' '}
               {[pinTarget.address?.addressLine, pinTarget.locality, pinTarget.city, pinTarget.address?.state, pinTarget.address?.pinCode]
                 .filter(Boolean)
                 .join(', ')}
               {pinTarget.verifiedDisplayName && (
                 <div className="mt-0.5">
-                  <span className="font-semibold text-[#0B1F3A]">Current Saved Match:</span> {pinTarget.verifiedDisplayName}
+                  <span className="font-semibold text-[#17243A]">Current Saved Match:</span> {pinTarget.verifiedDisplayName}
                 </div>
               )}
             </div>
@@ -725,7 +725,7 @@ export const AddressVerificationView: React.FC = () => {
                 {pinCandidates.map((c, idx) => (
                   <div key={`${c.lat}-${c.lng}-${idx}`} className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-[#0B1F3A]">{c.displayName}</div>
+                      <div className="truncate font-medium text-[#17243A]">{c.displayName}</div>
                       <div className="text-[10px] text-slate-500">{c.verificationReason}</div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
@@ -735,7 +735,7 @@ export const AddressVerificationView: React.FC = () => {
                       <button
                         onClick={() => void saveConfirmedPin('candidate', c)}
                         disabled={savingPin}
-                        className="rounded bg-[#0B1F3A] px-2.5 py-1 text-[10px] font-semibold text-white cursor-pointer"
+                        className="rounded bg-[#17243A] px-2.5 py-1 text-[10px] font-semibold text-white cursor-pointer"
                       >
                         Use
                       </button>
@@ -761,7 +761,7 @@ export const AddressVerificationView: React.FC = () => {
 
             {pendingPin ? (
               <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs space-y-2">
-                <div className="font-semibold text-[#0B1F3A]">
+                <div className="font-semibold text-[#17243A]">
                   Pending Manual Pin: {pendingPin.lat.toFixed(6)}, {pendingPin.lng.toFixed(6)}
                 </div>
                 <div className="text-[11px] text-slate-600">
@@ -771,7 +771,7 @@ export const AddressVerificationView: React.FC = () => {
                   <button
                     onClick={() => void saveConfirmedPin('manual')}
                     disabled={savingPin}
-                    className="rounded-md bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+                    className="rounded-md bg-[#17243A] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
                   >
                     {savingPin ? 'Saving...' : 'Confirm & Save as Manually Confirmed'}
                   </button>
